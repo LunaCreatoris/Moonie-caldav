@@ -1,0 +1,36 @@
+# Moonie CalDAV. Values come from .env (see .env.example), the calendars from config.yaml, the passwords from files.
+# `docker compose up -d` builds the app's image from this checkout: no image is published, and nothing here needs
+# just. Portainer CE deploys it as a Git-repository stack, with absolute host paths in MOONIE_CALDAV_CONFIG_FILE and
+# MOONIE_CALDAV_SECRETS_DIR, since relative bind mounts there are a Business Edition feature.
+#
+# The app speaks plain HTTP: put it behind a reverse proxy that terminates TLS. By default its port is published on
+# the host's loopback only; set MOONIE_CALDAV_PUBLISH to reach it from a reverse proxy on another host, or replace
+# the port with the proxy's network in a compose.override.yml.
+name: moonie-caldav
+
+services:
+  moonie:
+    image: ${MOONIE_CALDAV_IMAGE:-moonie-caldav:local}
+    build: .
+    # Built on every `up`, so a redeploy (a Portainer Git update included) runs the checkout's code, never a stale tag
+    pull_policy: build
+    read_only: true
+    # The only writable place, small: nothing is meant to be written (waitress keeps bodies in memory)
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped
+    environment:
+      MOONIE_CALDAV_USER: ${MOONIE_CALDAV_USER:?set the client account name in .env}
+      MOONIE_CALDAV_CONFIG: /config/config.yaml
+      MOONIE_CALDAV_PASSWORD_FILE: /run/secrets/client_password
+      MOONIE_HTTP_MAX_BODY_BYTES: ${MOONIE_HTTP_MAX_BODY_BYTES:-}
+    volumes:
+      # The calendars to keep, and the folder of the password files it names (/run/secrets/<file>)
+      - ${MOONIE_CALDAV_CONFIG_FILE:-./config.yaml}:/config/config.yaml:ro
+      - ${MOONIE_CALDAV_SECRETS_DIR:-./secrets}:/run/secrets:ro
+    ports:
+      - ${MOONIE_CALDAV_PUBLISH:-127.0.0.1:8080}:8080

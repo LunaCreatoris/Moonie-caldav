@@ -1,0 +1,36 @@
+# Copy to config.yaml beside compose.yml (never versioned) and keep only the calendars you want.
+# `just calendars` lists every calendar of every source, its segment first, then its display name.
+# The file is read once, at start: after a change, `docker compose up -d --force-recreate`.
+
+# Seconds the list of calendars of a source is kept before it is read again (0 to 86400, default 300)
+cache_seconds: 300
+# Seconds a source has to answer each request (1 to 300, default 20)
+timeout_seconds: 20
+# Largest answer accepted from a source, in bytes (1048576 to 1073741824, default 4194304)
+# max_upstream_bytes: 4194304
+
+sources:
+  # name: lowercase letters and digits joined by single dashes; it starts every calendar's id (work--team-a)
+  - name: work
+    # The server's address: a bare host is enough when it supports /.well-known/caldav, else its CalDAV root
+    url: https://caldav.example.org/
+    username: me@example.org
+    # A file holding the password (an app password when the server offers them), as the container sees it
+    password_file: /run/secrets/work_password
+    # verify_tls: false only for a server with a self-signed certificate on a network you trust
+    verify_tls: true
+    # Other hosts the source may send the proxy to (lowercase names, no port; *.domain covers its subdomains)
+    # allowed_hosts: ["*.example.org"]
+    # Each calendar by the last segment of its address (never its display name); `name` renames it for clients.
+    # Quote a segment YAML would read as a number, a date or a yes/no ("2024", "007", "12:30", "on")
+    calendars:
+      - team-a
+      - match: 7f3c9a2e-meetings
+        name: Meetings (work)
+
+  - name: school
+    url: https://dav.example.net/remote.php/dav/
+    username: me
+    password_file: /run/secrets/school_password
+    calendars:
+      - personal
