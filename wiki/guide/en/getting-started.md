@@ -1,26 +1,40 @@
 ---
 title: Getting started
-description: Get the repository, write the configuration and the passwords, choose the calendars and start the proxy.
+description: Choose a deployment path, write the configuration and the passwords, choose the calendars and start the proxy.
 order: 1
 ---
 
 ## What you need {#requirements}
 
-- A host with Docker and Docker Compose.
+- A Linux host with Docker and Docker Compose.
 - A reverse proxy in front of it that serves HTTPS: your apps send a password with every request, so they must
   never reach the proxy in plain HTTP over a network.
 - For each server: its CalDAV address, a user name and a password. Use an app password when the server offers them.
 - A copy of the repository: the image is built from it, since no image is published on any registry.
 
+## Two ways to deploy {#deployment-paths}
+
+Both paths run the same `compose.yml` and build the same image from the repository:
+
+1. **Docker Compose or Portainer, without just.** Plain `docker compose` commands, on any host with Docker. In
+   Portainer, the proxy is a stack deployed from the Git repository: see
+   [Deploy with Portainer](portainer.md), which replaces the steps below.
+2. **With just.** The same steps, then the repository's recipes list the calendars, start, follow and stop the
+   stack.
+
+Apart from that, `just` is the contributors' tool: `just ci` (lint, then every test) is the check a change must
+pass. Running the proxy never needs it. The table at the end of this page gives each recipe's plain command.
+
 ## Get the repository {#get-the-repository}
+
+Clone it, or download it as an archive and unpack it:
 
 ```sh
 git clone https://github.com/LunaCreatoris/Moonie-caldav.git moonie-caldav
 cd moonie-caldav
 ```
 
-Every command below runs from this folder, next to `compose.yml`. To update later, `git pull`, then start again:
-the image is rebuilt from the new code.
+Every command below runs from this folder, next to `compose.yml`.
 
 ## Write the settings {#settings}
 
@@ -29,7 +43,14 @@ cp .env.example .env
 cp config.example.yaml config.yaml
 ```
 
-In `.env`, set `MOONIE_CALDAV_USER` to the account name your apps will sign in with.
+In `.env`, set `MOONIE_CALDAV_USER` to the account name your apps will sign in with. The other values may stay
+empty:
+
+- `MOONIE_CALDAV_CONFIG_FILE` and `MOONIE_CALDAV_SECRETS_DIR` move `config.yaml` and the `secrets` folder elsewhere
+  on the host. Left empty, they are `./config.yaml` and `./secrets`, next to `compose.yml`.
+- `MOONIE_CALDAV_PUBLISH` is where the port is published on the host, `127.0.0.1:8080` when empty (see
+  [Start](#start)).
+- `MOONIE_CALDAV_IMAGE` is the tag of the image built from your copy of the repository.
 
 In `config.yaml`, describe each server as a source: a short `name` (lowercase letters, digits and dashes), its
 `url`, your `username`, and where the password is. The proxy sends that password to the host of `url` only. A few
@@ -42,6 +63,8 @@ without a trailing dot, or an IP address (IPv6 in brackets); a port is written w
 `allowed_hosts` entry is a host name in lowercase, without a port, or `*.` and a domain, which covers every host
 under that domain but not the domain itself; an IPv4 address works there, an IPv6 address does not. The proxy refuses
 anything else when it starts, with a message saying what it expects.
+
+`config.yaml` must exist before the first start: otherwise Docker creates a folder in its place.
 
 ## Store the passwords {#passwords}
 
@@ -56,18 +79,21 @@ sudo chown -R 10001:10001 secrets && sudo chmod 0400 secrets/*
 
 `client_password` is the password your apps will use (16 characters or more). Each server's file is named in its
 source as `password_file: /run/secrets/work_password`: the container sees the `secrets` folder as `/run/secrets`.
+Without Python, `openssl rand -base64 24 > secrets/client_password` writes the same kind of password. A password
+typed on a command line stays in the shell's history: clear it, or write the file with an editor. To read the
+client password back later: `sudo cat secrets/client_password`.
 
 ## Choose the calendars {#choose}
 
-List what every server offers:
+List what every server offers, with one of the two paths:
 
 ```sh
-just calendars
+docker compose run --rm --no-deps moonie python app.py calendars
 ```
 
-Without just: `docker compose run --rm --no-deps moonie python app.py calendars`. Each line gives the last
-segment of a calendar's address, its display name and the kinds of entries it holds (`VEVENT` for events, `VTODO` for
-tasks). A `*` marks the calendars your configuration keeps.
+or `just calendars`. The first run builds the image. Each line gives the last segment of a calendar's address, its
+display name and the kinds of entries it holds (`VEVENT` for events, `VTODO` for tasks). A `*` marks the calendars
+your configuration keeps.
 
 Write the calendars you want in each source's `calendars` list by their segment, the first value of each line. The
 segment never changes, where a display name may be renamed on the server or shared by two calendars. To show a
@@ -83,20 +109,78 @@ Put a segment in quotes when YAML could read it as something other than text: al
 number (`"1.5"`), a time (`"12:30"`), a date (`"2024-01-31"`), `"yes"`, `"no"`, `"on"`, `"off"` or `"null"`. Unquoted,
 such a segment stops the proxy at start with an error naming the entry. Quoting every segment is always safe.
 
-Run `just calendars` again to check the `*` marks.
+List the calendars again to check the `*` marks.
 
-## Start it {#start}
+## Start {#start}
+
+Each start builds the image from your copy of the repository. The proxy listens on `127.0.0.1:8080` of the host:
+point your reverse proxy at it (see [Behind a reverse proxy](#reverse-proxy)), or set `MOONIE_CALDAV_PUBLISH` in
+`.env` to publish it on another address, such as `198.51.100.10:8080`.
+
+### With Docker Compose {#start-compose}
+
+```sh
+docker compose up -d
+docker compose logs -f moonie
+```
+
+### With just {#start-just}
 
 ```sh
 just run
+just logs
 ```
 
-Without just: `docker compose up -d`. The proxy listens on `127.0.0.1:8080` of the host. Point your reverse proxy
-at it, or set `MOONIE_CALDAV_PUBLISH` in `.env` to publish it on another address. Then
-[connect your apps](clients.md).
+`just` with no argument lists every recipe.
 
-The proxy reads `config.yaml` and the passwords once, when it starts. After a change, recreate it:
-`docker compose up -d --force-recreate`. A plain restart may keep reading the old `config.yaml`.
+### Check {#check}
+
+The log shows `moonie-caldav` followed by its version and the number of sources. On the host,
+`curl http://127.0.0.1:8080/health` answers `{"status": "ok"}`, and `docker compose ps` shows the container
+`healthy`. Then [connect your apps](clients.md): when an app reads the calendar list, the log shows a
+`source <name>: 2 calendars kept of 14` line for each source.
+
+## Apply a change {#apply-a-change}
+
+The proxy reads `config.yaml` and the passwords once, when it starts. After a change to either, recreate it:
+
+```sh
+docker compose up -d --force-recreate
+```
+
+With just: `just stop`, then `just run`. A plain restart may keep reading the old `config.yaml`: the file is
+mounted on its own, and an editor that replaces it leaves the container on the old copy. A change to `.env` is
+applied by `docker compose up -d` (or `just run`), which recreates the container when a setting changed.
+
+## Update {#update}
+
+`git pull` (or a fresh archive), then start again with `docker compose up -d` or `just run`: the image is rebuilt
+from the new code, and the container is recreated on it. `.env`, `config.yaml` and `secrets/` are never versioned,
+so an update keeps them.
+
+## Stop, back up, remove {#stop}
+
+- **Stop**: `docker compose down` (or `just stop`) stops and removes the container. Nothing is lost: the proxy
+  stores nothing of its own.
+- **Back up**: the whole state is `.env`, `config.yaml` and the `secrets` folder. Keep a copy of those three; the
+  rest comes back from the repository.
+- **Remove**: stop the stack, delete the image with `docker image rm moonie-caldav:local` (or the tag in
+  `MOONIE_CALDAV_IMAGE`), then delete the folder, with `sudo` for `secrets`, which belongs to uid 10001. Remove the
+  account from your apps too.
+
+## The same steps, both ways {#commands}
+
+The other pages give the just recipe; here is the command it stands for, and its place in Portainer.
+
+| With just | Without just | In Portainer |
+|---|---|---|
+| `just calendars` | `docker compose run --rm --no-deps moonie python app.py calendars` | The container's console, `python app.py calendars` |
+| `just run` | `docker compose up -d` | Deploy the stack, or Pull and redeploy |
+| `just logs` | `docker compose logs -f moonie` | The container's Logs |
+| `just stop` | `docker compose down` | Stop, or remove, the stack |
+| `just stop`, then `just run` | `docker compose up -d --force-recreate` | The container's Recreate |
+
+The Portainer column is detailed in [Deploy with Portainer](portainer.md).
 
 ## Behind a reverse proxy {#reverse-proxy}
 
@@ -131,3 +215,5 @@ networks:
 Traefik passes `Host` and `Authorization` through by default. Add a rate limit middleware to the router, such as
 `traefik.http.middlewares.caldav-limit.ratelimit.average: "20"` with
 `traefik.http.routers.caldav.middlewares: caldav-limit`.
+
+Next: [Connecting your apps](clients.md).

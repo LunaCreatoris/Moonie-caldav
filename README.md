@@ -11,8 +11,9 @@ clients, `requests` talks to the servers, `lxml` reads and writes the XML.
 **Requirements**: a host with Docker and Docker Compose, a reverse proxy that terminates TLS in front of it, and an
 account on each CalDAV server (an app password where the server offers them).
 
-**Guide**: a step-by-step user guide, from the first start to troubleshooting, is in
-[English](wiki/guide/en/index.md) and in [French](wiki/guide/fr/index.md). This README is the technical reference.
+**Guide**: a step-by-step user guide, from the first start (with Docker Compose, Portainer or just) to
+troubleshooting and the setups actually tried, is in [English](wiki/guide/en/index.md) and in
+[French](wiki/guide/fr/index.md). This README is the technical reference.
 
 ## What it does
 
@@ -129,15 +130,32 @@ shape the stack itself, not the app: `MOONIE_CALDAV_IMAGE` (the tag compose buil
 (`./config.yaml` by default), `MOONIE_CALDAV_SECRETS_DIR` (`./secrets` by default, mounted as `/run/secrets`) and
 `MOONIE_CALDAV_PUBLISH` (where the port is published, `127.0.0.1:8080` by default).
 
-## Running it
+## Deploying
+
+No prebuilt image is published on any registry: every deployment builds the app's image from the repository
+(`build: .`, `pull_policy: build`), tagged `MOONIE_CALDAV_IMAGE`. There are two ways, both running the same
+`compose.yml`.
+
+**Docker Compose or Portainer, without just.** Clone or download the repository, then:
 
 ```sh
 cp .env.example .env               # then set MOONIE_CALDAV_USER
 cp config.example.yaml config.yaml # then list your sources
 # write secrets/client_password and each source's password file, readable by uid 10001 (see .env.example)
-just calendars                     # every calendar of every source; * marks the kept ones
-just run                           # or: docker compose up -d
+docker compose run --rm --no-deps moonie python app.py calendars   # every calendar of every source; * = kept
+docker compose up -d                                               # builds the image and starts the proxy
 ```
+
+After a change to `config.yaml` or a password file, `docker compose up -d --force-recreate`.
+
+In Portainer CE, deploy a **Repository** (Git) stack with `compose.yml` as its Compose path, the settings as the
+stack's environment variables, and absolute host paths in `MOONIE_CALDAV_CONFIG_FILE` and
+`MOONIE_CALDAV_SECRETS_DIR`: a CE Git stack resolves no relative bind mount, and a Web editor stack has no checkout
+to build from. The calendars are listed from the container's console (`python app.py calendars`), and a change is
+applied by recreating the container. The steps are in the guide's [Deploy with Portainer](wiki/guide/en/portainer.md)
+page.
+
+**With just.** The same files, then `just calendars`, `just run` (and `just logs`, `just stop`).
 
 Serve it at the root of its own host name (`/.well-known/caldav` and `/dav/` live at the root), behind a reverse
 proxy that terminates TLS and passes the `Host` and `Authorization` headers through unchanged (multiget hrefs are

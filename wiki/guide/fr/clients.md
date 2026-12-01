@@ -1,7 +1,7 @@
 ---
 title: Connecter vos applications
 description: Ajouter le compte du proxy à Calendrier d'Apple, DAVx5, Thunderbird ou Home Assistant.
-order: 2
+order: 3
 ---
 
 ## Ce dont chaque application a besoin {#what-apps-need}
@@ -13,6 +13,9 @@ order: 2
 
 Toutes les applications voient les mêmes calendriers, en lecture seule. Pour modifier un événement, passez par le
 serveur qui détient le calendrier.
+
+Calendrier d'Apple a été essayé en vrai ; les étapes des autres applications suivent leurs propres réglages
+documentés. Voir les [Cas testés](tested-setups.md).
 
 ## Calendrier d'Apple {#apple}
 
@@ -36,3 +39,8 @@ Thunderbird demande le mot de passe, puis liste les calendriers auxquels s'abonn
 Ajoutez l'intégration CalDAV avec l'adresse du serveur (qui se termine par `/dav/`), le nom d'utilisateur et le mot
 de passe. Laissez la vérification des certificats activée si votre reverse proxy a un certificat valide. Chaque
 calendrier gardé devient une entité calendrier.
+
+## Retirer le compte {#remove}
+
+Retirer le compte d'une application ne supprime que sa copie des calendriers : le proxy est en lecture seule, rien
+ne change donc sur les serveurs.

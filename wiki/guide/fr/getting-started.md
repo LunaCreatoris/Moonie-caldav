@@ -1,27 +1,42 @@
 ---
 title: Démarrer
-description: Récupérer le dépôt, écrire la configuration et les mots de passe, choisir les calendriers et lancer le proxy.
+description: Choisir une voie de déploiement, écrire la configuration et les mots de passe, choisir les calendriers et lancer le proxy.
 order: 1
 ---
 
 ## Ce qu'il vous faut {#requirements}
 
-- Un hôte avec Docker et Docker Compose.
+- Un hôte Linux avec Docker et Docker Compose.
 - Un reverse proxy devant lui qui sert du HTTPS : vos applications envoient un mot de passe à chaque requête, elles ne
   doivent donc jamais joindre le proxy en HTTP simple à travers un réseau.
 - Pour chaque serveur : son adresse CalDAV, un nom d'utilisateur et un mot de passe. Utilisez un mot de passe
   d'application quand le serveur en propose.
 - Une copie du dépôt : l'image est construite à partir de lui, car aucune image n'est publiée sur un registre.
 
+## Deux façons de déployer {#deployment-paths}
+
+Les deux voies lancent le même `compose.yml` et construisent la même image à partir du dépôt :
+
+1. **Docker Compose ou Portainer, sans just.** De simples commandes `docker compose`, sur tout hôte qui a Docker.
+   Dans Portainer, le proxy est une pile déployée depuis le dépôt Git : voir
+   [Déployer avec Portainer](portainer.md), qui remplace les étapes ci-dessous.
+2. **Avec just.** Les mêmes étapes, puis les recettes du dépôt listent les calendriers, lancent la pile, suivent son
+   journal et l'arrêtent.
+
+En dehors de cela, `just` est l'outil des contributeurs : `just ci` (le lint, puis tous les tests) est la
+vérification que chaque modification doit passer. Faire tourner le proxy n'en a jamais besoin. Le tableau en fin de
+page donne la commande simple derrière chaque recette.
+
 ## Récupérer le dépôt {#get-the-repository}
+
+Clonez-le, ou téléchargez-le en archive et décompressez-la :
 
 ```sh
 git clone https://github.com/LunaCreatoris/Moonie-caldav.git moonie-caldav
 cd moonie-caldav
 ```
 
-Toutes les commandes ci-dessous se lancent depuis ce dossier, à côté de `compose.yml`. Pour mettre à jour plus tard,
-faites `git pull`, puis relancez : l'image est reconstruite à partir du nouveau code.
+Toutes les commandes ci-dessous se lancent depuis ce dossier, à côté de `compose.yml`.
 
 ## Écrire les réglages {#settings}
 
@@ -30,7 +45,14 @@ cp .env.example .env
 cp config.example.yaml config.yaml
 ```
 
-Dans `.env`, donnez à `MOONIE_CALDAV_USER` le nom du compte avec lequel vos applications se connecteront.
+Dans `.env`, donnez à `MOONIE_CALDAV_USER` le nom du compte avec lequel vos applications se connecteront. Les autres
+valeurs peuvent rester vides :
+
+- `MOONIE_CALDAV_CONFIG_FILE` et `MOONIE_CALDAV_SECRETS_DIR` déplacent `config.yaml` et le dossier `secrets` ailleurs
+  sur l'hôte. Vides, ils valent `./config.yaml` et `./secrets`, à côté de `compose.yml`.
+- `MOONIE_CALDAV_PUBLISH` indique où le port est publié sur l'hôte, `127.0.0.1:8080` s'il est vide (voir
+  [Lancer](#start)).
+- `MOONIE_CALDAV_IMAGE` est l'étiquette de l'image construite à partir de votre copie du dépôt.
 
 Dans `config.yaml`, décrivez chaque serveur comme une source : un `name` court (lettres minuscules, chiffres et
 tirets), son `url`, votre `username`, et l'endroit où se trouve le mot de passe. Le proxy n'envoie ce mot de passe
@@ -44,6 +66,8 @@ convient), sans point final, ou une adresse IP (IPv6 entre crochets) ; un port 
 d'`allowed_hosts` est un nom d'hôte en minuscules, sans port, ou `*.` suivi d'un domaine, qui couvre tous les hôtes
 de ce domaine mais pas le domaine lui-même ; une adresse IPv4 y est acceptée, une adresse IPv6 non. Le proxy refuse
 tout le reste au démarrage, avec un message qui dit ce qu'il attend.
+
+`config.yaml` doit exister avant le premier lancement : sinon, Docker crée un dossier à sa place.
 
 ## Ranger les mots de passe {#passwords}
 
@@ -59,19 +83,22 @@ sudo chown -R 10001:10001 secrets && sudo chmod 0400 secrets/*
 
 `client_password` est le mot de passe qu'utiliseront vos applications (16 caractères ou plus). Le fichier de chaque
 serveur est indiqué dans sa source sous la forme `password_file: /run/secrets/work_password` : le conteneur voit le
-dossier `secrets` sous le nom `/run/secrets`.
+dossier `secrets` sous le nom `/run/secrets`. Sans Python, `openssl rand -base64 24 > secrets/client_password` écrit
+le même genre de mot de passe. Un mot de passe tapé sur une ligne de commande reste dans l'historique du terminal :
+effacez-le, ou écrivez le fichier avec un éditeur. Pour relire plus tard le mot de passe client :
+`sudo cat secrets/client_password`.
 
 ## Choisir les calendriers {#choose}
 
-Listez ce que propose chaque serveur :
+Listez ce que propose chaque serveur, par l'une des deux voies :
 
 ```sh
-just calendars
+docker compose run --rm --no-deps moonie python app.py calendars
 ```
 
-Sans just : `docker compose run --rm --no-deps moonie python app.py calendars`. Chaque ligne donne le dernier
-segment de l'adresse d'un calendrier, son nom affiché et les types d'entrées qu'il contient (`VEVENT` pour les
-événements, `VTODO` pour les tâches). Un `*` marque les calendriers que votre configuration garde.
+ou `just calendars`. Le premier lancement construit l'image. Chaque ligne donne le dernier segment de l'adresse d'un
+calendrier, son nom affiché et les types d'entrées qu'il contient (`VEVENT` pour les événements, `VTODO` pour les
+tâches). Un `*` marque les calendriers que votre configuration garde.
 
 Écrivez les calendriers voulus dans la liste `calendars` de chaque source, par leur segment, la première valeur de
 chaque ligne. Le segment ne change jamais, alors qu'un nom affiché peut être renommé sur le serveur ou partagé par
@@ -88,20 +115,79 @@ Mettez un segment entre guillemets quand YAML pourrait le lire autrement que com
 `"off"` ou `"null"`. Sans guillemets, un tel segment arrête le proxy au démarrage, avec une erreur qui désigne
 l'entrée. Mettre tous les segments entre guillemets ne pose jamais de problème.
 
-Relancez `just calendars` pour vérifier les marques `*`.
+Listez de nouveau les calendriers pour vérifier les marques `*`.
 
-## Le lancer {#start}
+## Lancer {#start}
+
+Chaque lancement construit l'image à partir de votre copie du dépôt. Le proxy écoute sur `127.0.0.1:8080` de
+l'hôte : faites pointer votre reverse proxy vers lui (voir [Derrière un reverse proxy](#reverse-proxy)), ou réglez
+`MOONIE_CALDAV_PUBLISH` dans `.env` pour le publier sur une autre adresse, comme `198.51.100.10:8080`.
+
+### Avec Docker Compose {#start-compose}
+
+```sh
+docker compose up -d
+docker compose logs -f moonie
+```
+
+### Avec just {#start-just}
 
 ```sh
 just run
+just logs
 ```
 
-Sans just : `docker compose up -d`. Le proxy écoute sur `127.0.0.1:8080` de l'hôte. Faites pointer votre reverse
-proxy vers lui, ou réglez `MOONIE_CALDAV_PUBLISH` dans `.env` pour le publier sur une autre adresse. Ensuite,
-[connectez vos applications](clients.md).
+`just` sans argument liste toutes les recettes.
 
-Le proxy lit `config.yaml` et les mots de passe une seule fois, au démarrage. Après une modification, recréez-le :
-`docker compose up -d --force-recreate`. Un simple redémarrage peut continuer à lire l'ancien `config.yaml`.
+### Vérifier {#check}
+
+Le journal affiche `moonie-caldav` suivi de sa version et du nombre de sources. Sur l'hôte,
+`curl http://127.0.0.1:8080/health` répond `{"status": "ok"}`, et `docker compose ps` montre le conteneur
+`healthy`. Ensuite, [connectez vos applications](clients.md) : quand une application lit la liste des calendriers,
+le journal affiche pour chaque source une ligne `source <name>: 2 calendars kept of 14`.
+
+## Appliquer une modification {#apply-a-change}
+
+Le proxy lit `config.yaml` et les mots de passe une seule fois, au démarrage. Après une modification de l'un ou de
+l'autre, recréez-le :
+
+```sh
+docker compose up -d --force-recreate
+```
+
+Avec just : `just stop`, puis `just run`. Un simple redémarrage peut continuer à lire l'ancien `config.yaml` : le
+fichier est monté seul, et un éditeur qui le remplace laisse le conteneur sur l'ancienne copie. Une modification de
+`.env` s'applique avec `docker compose up -d` (ou `just run`), qui recrée le conteneur quand un réglage a changé.
+
+## Mettre à jour {#update}
+
+`git pull` (ou une nouvelle archive), puis relancez avec `docker compose up -d` ou `just run` : l'image est
+reconstruite à partir du nouveau code, et le conteneur recréé sur elle. `.env`, `config.yaml` et `secrets/` ne sont
+jamais versionnés : une mise à jour les garde.
+
+## Arrêter, sauvegarder, supprimer {#stop}
+
+- **Arrêter** : `docker compose down` (ou `just stop`) arrête et supprime le conteneur. Rien n'est perdu : le proxy
+  ne stocke rien qui lui soit propre.
+- **Sauvegarder** : tout l'état tient dans `.env`, `config.yaml` et le dossier `secrets`. Gardez une copie de ces
+  trois-là ; le reste revient du dépôt.
+- **Supprimer** : arrêtez la pile, supprimez l'image avec `docker image rm moonie-caldav:local` (ou l'étiquette de
+  `MOONIE_CALDAV_IMAGE`), puis supprimez le dossier, avec `sudo` pour `secrets`, qui appartient à l'uid 10001.
+  Retirez aussi le compte de vos applications.
+
+## Les mêmes étapes, par chaque voie {#commands}
+
+Les autres pages donnent la recette just ; voici la commande qu'elle remplace, et son équivalent dans Portainer.
+
+| Avec just | Sans just | Dans Portainer |
+|---|---|---|
+| `just calendars` | `docker compose run --rm --no-deps moonie python app.py calendars` | La console du conteneur, `python app.py calendars` |
+| `just run` | `docker compose up -d` | Deploy the stack, ou Pull and redeploy |
+| `just logs` | `docker compose logs -f moonie` | Les Logs du conteneur |
+| `just stop` | `docker compose down` | Arrêter, ou supprimer, la pile |
+| `just stop`, puis `just run` | `docker compose up -d --force-recreate` | Le Recreate du conteneur |
+
+La colonne Portainer est détaillée dans [Déployer avec Portainer](portainer.md).
 
 ## Derrière un reverse proxy {#reverse-proxy}
 
@@ -136,3 +222,5 @@ networks:
 Traefik fait passer `Host` et `Authorization` par défaut. Ajoutez au routeur un middleware de limitation de débit,
 comme `traefik.http.middlewares.caldav-limit.ratelimit.average: "20"` avec
 `traefik.http.routers.caldav.middlewares: caldav-limit`.
+
+Ensuite : [Connecter vos applications](clients.md).

@@ -23,7 +23,8 @@ choisis, venus de tous les serveurs, côte à côte.
   interroge le serveur qui le détient.
 
 Il fonctionne avec tout client CalDAV : Calendrier d'Apple sur macOS et iOS, DAVx5 sur Android, Thunderbird et
-l'intégration CalDAV de Home Assistant, entre autres.
+l'intégration CalDAV de Home Assistant, entre autres. Les [Cas testés](tested-setups.md) disent lesquels ont réellement
+été essayés.
 
 ## Comment tout s'assemble {#how-it-fits}
 
@@ -34,6 +35,16 @@ journaux.
 
 ## Les pages du guide {#pages}
 
-- [Démarrer](getting-started.md) : l'installer, choisir les calendriers, le lancer.
+- [Démarrer](getting-started.md) : les deux façons de déployer, la configuration, les mots de passe, le choix des
+  calendriers, le lancement, les mises à jour et le reverse proxy.
+- [Déployer avec Portainer](portainer.md) : le même proxy dans une pile Portainer construite depuis le dépôt Git.
 - [Connecter vos applications](clients.md) : les étapes pour chaque type d'application de calendrier.
 - [Dépannage](troubleshooting.md) : ce qu'il faut vérifier quand un calendrier n'apparaît pas.
+- [Cas testés](tested-setups.md) : les applications et les serveurs réellement essayés, et ceux qui ne l'ont pas
+  encore été.
+
+## La référence technique {#reference}
+
+Chaque réglage, les détails du protocole et les mesures de sécurité sont décrits dans le
+[README du dépôt](https://github.com/LunaCreatoris/Moonie-caldav/blob/main/README.md). Ce qui est prévu ensuite est
+dans la [feuille de route](https://github.com/LunaCreatoris/Moonie-caldav/blob/main/ROADMAP.md).

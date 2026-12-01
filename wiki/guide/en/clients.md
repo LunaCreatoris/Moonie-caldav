@@ -1,7 +1,7 @@
 ---
 title: Connecting your apps
 description: Add the proxy's account to Apple Calendar, DAVx5, Thunderbird or Home Assistant.
-order: 2
+order: 3
 ---
 
 ## What every app needs {#what-apps-need}
@@ -12,6 +12,9 @@ order: 2
 - **Password**: the content of `secrets/client_password`.
 
 Every app sees the same calendars, as read-only. To change an event, use the server that holds the calendar.
+
+Apple Calendar was tried for real; the steps for the other apps follow their own documented settings. See
+[Tested setups](tested-setups.md).
 
 ## Apple Calendar {#apple}
 
@@ -35,3 +38,8 @@ password, then lists the calendars to subscribe to.
 Add the CalDAV integration with the server address (ending in `/dav/`), the user name and the password. Keep
 certificate checks on when your reverse proxy has a valid certificate. Every kept calendar becomes a calendar
 entity.
+
+## Remove the account {#remove}
+
+Removing the account from an app removes its copy of the calendars only: the proxy is read-only, so nothing changes
+on the servers.
