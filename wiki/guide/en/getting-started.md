@@ -189,8 +189,22 @@ look for `/.well-known/caldav` and `/dav/` there. The reverse proxy must:
 
 - serve HTTPS, and forward to the proxy's port 8080 in plain HTTP;
 - pass the `Host` and `Authorization` headers through unchanged;
-- limit the rate of requests: the proxy does not slow down password guesses itself. Its log names the address of
-  each refused sign-in.
+- be listed in `trusted_proxies` in `config.yaml`, by its address or its network.
+
+The proxy limits password guesses itself: an address that fails to sign in 5 times within 5 minutes gets `429 Too
+Many Requests` for 5 minutes, then twice as long at each new lockout, up to an hour, and its password is not even
+checked meanwhile. Other addresses sign in as usual. Behind a reverse proxy, every request comes from the reverse
+proxy's address, so the proxy only tells the clients apart when it trusts the reverse proxy's `X-Forwarded-For`
+header:
+
+```yaml
+trusted_proxies: ["192.0.2.10"]
+```
+
+Without it, one guesser locks out every app, and the log warns once (`X-Forwarded-For from a peer not in
+trusted_proxies`). The header is never believed from any other address, so a client cannot forge its way past the
+limit. `login_failures` and `login_window_seconds` change the limit, and `login_failures: 0` turns it off (see
+`config.example.yaml`).
 
 With Traefik on the same host, a `compose.override.yml` beside `compose.yml` replaces the published port with
 Traefik's network (here named `proxy`; use yours):
@@ -212,8 +226,11 @@ networks:
     external: true
 ```
 
-Traefik passes `Host` and `Authorization` through by default. Add a rate limit middleware to the router, such as
+Traefik passes `Host` and `Authorization` through by default, and sets `X-Forwarded-For`. Give `trusted_proxies`
+Traefik's address on that network, or the network's subnet: `docker network inspect proxy` shows it. A rate limit
+middleware on the router still helps, since it slows every request and not only failed sign-ins, such as
 `traefik.http.middlewares.caldav-limit.ratelimit.average: "20"` with
-`traefik.http.routers.caldav.middlewares: caldav-limit`.
+`traefik.http.routers.caldav.middlewares: caldav-limit`. The log names the address of each refused sign-in and each
+lockout (`sign-in locked for`), for a tool that bans addresses.
 
 Next: [Connecting your apps](clients.md).

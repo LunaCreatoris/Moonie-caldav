@@ -30,6 +30,12 @@ The proxy answers 401 to a wrong user name or password. Check the app's values a
 the stack's environment variables) and `secrets/client_password`. A reverse proxy must pass the `Authorization` and
 `Host` headers through (see [Behind a reverse proxy](getting-started.md#reverse-proxy)).
 
+After 5 failures within 5 minutes, the proxy answers `429 Too Many Requests` to that address, even with the right
+password, for the time its `Retry-After` header gives (5 minutes, longer after repeated lockouts). The log says
+`sign-in locked for <address>`. Fix the app's password, then wait, or recreate the container, which forgets every
+lockout. If every app is locked out at once behind a reverse proxy, the reverse proxy is missing from
+`trusted_proxies` (see [Behind a reverse proxy](getting-started.md#reverse-proxy)).
+
 ## A calendar is missing {#calendar-missing}
 
 - `source <name>: calendar selector 2 matches no calendar` means the second entry of that source's `calendars`

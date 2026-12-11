@@ -196,8 +196,22 @@ applications y cherchent `/.well-known/caldav` et `/dav/`. Le reverse proxy doit
 
 - servir du HTTPS, et transmettre au port 8080 du proxy en HTTP simple ;
 - faire passer les en-têtes `Host` et `Authorization` sans les modifier ;
-- limiter le débit des requêtes : le proxy ne freine pas lui-même les essais de mots de passe. Son journal indique
-  l'adresse de chaque connexion refusée.
+- figurer dans `trusted_proxies` dans `config.yaml`, par son adresse ou son réseau.
+
+Le proxy limite lui-même les essais de mots de passe : une adresse qui échoue 5 fois à se connecter en 5 minutes
+reçoit `429 Too Many Requests` pendant 5 minutes, puis deux fois plus longtemps à chaque nouveau blocage, jusqu'à une
+heure, et son mot de passe n'est même pas vérifié pendant ce temps. Les autres adresses se connectent normalement.
+Derrière un reverse proxy, toutes les requêtes viennent de l'adresse du reverse proxy : le proxy ne distingue les
+clients que s'il fait confiance à l'en-tête `X-Forwarded-For` du reverse proxy :
+
+```yaml
+trusted_proxies: ["192.0.2.10"]
+```
+
+Sans cela, un seul attaquant bloque toutes les applications, et le journal le signale une fois (`X-Forwarded-For from
+a peer not in trusted_proxies`). L'en-tête n'est jamais cru venant d'une autre adresse : un client ne peut pas
+contourner la limite en le falsifiant. `login_failures` et `login_window_seconds` règlent la limite, et
+`login_failures: 0` la désactive (voir `config.example.yaml`).
 
 Avec Traefik sur le même hôte, un `compose.override.yml` à côté de `compose.yml` remplace le port publié par le
 réseau de Traefik (ici nommé `proxy` ; mettez le vôtre) :
@@ -219,8 +233,11 @@ networks:
     external: true
 ```
 
-Traefik fait passer `Host` et `Authorization` par défaut. Ajoutez au routeur un middleware de limitation de débit,
-comme `traefik.http.middlewares.caldav-limit.ratelimit.average: "20"` avec
-`traefik.http.routers.caldav.middlewares: caldav-limit`.
+Traefik fait passer `Host` et `Authorization` par défaut, et ajoute `X-Forwarded-For`. Donnez à `trusted_proxies`
+l'adresse de Traefik sur ce réseau, ou le sous-réseau du réseau : `docker network inspect proxy` l'affiche. Un
+middleware de limitation de débit sur le routeur reste utile, puisqu'il freine toutes les requêtes et pas seulement
+les connexions refusées, comme `traefik.http.middlewares.caldav-limit.ratelimit.average: "20"` avec
+`traefik.http.routers.caldav.middlewares: caldav-limit`. Le journal indique l'adresse de chaque connexion refusée et
+de chaque blocage (`sign-in locked for`), pour un outil qui bannit des adresses.
 
 Ensuite : [Connecter vos applications](clients.md).

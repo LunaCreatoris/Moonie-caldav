@@ -41,10 +41,14 @@ troubleshooting and the setups actually tried, is in [English](wiki/guide/en/ind
 - **One client account**: HTTP Basic, the SHA-256 digests of the user and password compared in constant time;
   anything else gets 401. `/.well-known/caldav` and
   `/health` need no account and never reach a server.
+- **Limits failed sign-ins** per client address: after `login_failures` (5) failures within `login_window_seconds`
+  (300), the address gets `429` with `Retry-After` for that long, without its password being checked; each new
+  lockout doubles, up to an hour. Other addresses are not affected. See [Security](#security).
 
 Logs carry the method, the kind of path (`home`, `calendar`, `event`…) and the status only: never a URL, a
 calendar's name, a user name or a password. A 401 also logs the peer's address and the first `X-Forwarded-For`
-entry, marked as such since a client can forge it, so that the reverse proxy can rate-limit or ban; a forwarded
+entry, marked as such since a client can forge it, so that the reverse proxy can rate-limit or ban, and a lockout
+logs the address it locks; a forwarded
 request whose answer held hrefs outside its calendar logs how many were left out.
 
 ## Protocol details
@@ -93,15 +97,29 @@ request whose answer held hrefs outside its calendar logs how many were left out
   (`allowed_hosts: ["*.icloud.com"]`); `just calendars` names a refused host. Never from https down to http. An
   address that two URL parsers could read differently (a backslash, whitespace, a control character, user info, a
   non-ASCII host) is refused too. Proxy variables and `.netrc` are ignored.
-- Brute force is not throttled by the proxy: rate-limit at the reverse proxy, which sees the 401s (the log names the
-  peer of each failed sign-in at WARNING; a request without credentials, which clients send first, at DEBUG).
+- Failed sign-ins are limited per client address, built in. A request with credentials that fails counts; a request
+  without any (clients send one first, to learn the realm) does not, and a success clears its address. After
+  `login_failures` failures (5 by default, 0 turns the limit off) within `login_window_seconds` (300), the address
+  gets `429` with `Retry-After` for `login_window_seconds`, then twice as long at each new lockout, up to an hour (or
+  the window, if longer), without its password being checked. An address is forgotten an hour after its last
+  lockout. An IPv6 client counts as its `/64`. The table holds 10,000 addresses at most: a full one drops expired
+  entries, then the address least recently failed that is not locked out, so a flood of addresses cannot grow it.
+- The client address is the peer's, unless the peer is listed in `trusted_proxies` (empty by default): then
+  `X-Forwarded-For` is read from the right, past every trusted hop, so an entry the client wrote itself is never
+  believed. **Behind a reverse proxy, list it in `trusted_proxies`**, or every client shares the proxy's address, and
+  one guesser locks everyone out; the log warns once when `X-Forwarded-For` comes from a peer not listed.
+- What a reverse proxy still adds: a rate limit on every request, not only on failed sign-ins, and bans that last
+  beyond a restart, since the proxy's table lives in memory. The log names the peer of each failed sign-in at
+  WARNING (a request without credentials at DEBUG), and each lockout as `sign-in locked for <address>`, for a
+  fail2ban-style ban.
 - The image runs as uid 10001, with a read-only file system, a 16 MiB tmpfs on `/tmp` and no capabilities.
 
 ## Settings
 
 The calendars live in `config.yaml` (see [config.example.yaml](config.example.yaml)): `cache_seconds` (0 to 86400,
 300 by default), `timeout_seconds` (1 to 300, 20 by default), `max_upstream_bytes` (1 MiB to 1 GiB, 4 MiB by
-default), and `sources`, each with `name`, `url`, `username`, `password_file`, `verify_tls` (true by default),
+default), `login_failures` (0 to 1000, 5 by default), `login_window_seconds` (1 to 86400, 300 by default),
+`trusted_proxies` (IP addresses or networks, none by default), and `sources`, each with `name`, `url`, `username`, `password_file`, `verify_tls` (true by default),
 `allowed_hosts` (optional) and `calendars`. A calendar is the last segment of its address, or a mapping
 `{match: ..., name: ...}` that also renames it for clients. The file is read once, at start: a change takes effect
 when the container is recreated (`docker compose up -d --force-recreate`; a plain restart may keep seeing the old

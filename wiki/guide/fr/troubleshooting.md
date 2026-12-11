@@ -32,6 +32,12 @@ Le proxy répond 401 à un mauvais nom d'utilisateur ou mot de passe. Comparez l
 `.env` (dans Portainer, les variables d'environnement de la pile) et `secrets/client_password`. Un reverse proxy doit faire passer les en-têtes `Authorization` et `Host` (voir
 [Derrière un reverse proxy](getting-started.md#reverse-proxy)).
 
+Après 5 échecs en 5 minutes, le proxy répond `429 Too Many Requests` à cette adresse, même avec le bon mot de passe,
+pendant la durée qu'indique son en-tête `Retry-After` (5 minutes, plus après des blocages répétés). Le journal
+indique `sign-in locked for <adresse>`. Corrigez le mot de passe de l'application, puis attendez, ou recréez le
+conteneur, qui oublie tous les blocages. Si toutes les applications sont bloquées à la fois derrière un reverse
+proxy, celui-ci manque dans `trusted_proxies` (voir [Derrière un reverse proxy](getting-started.md#reverse-proxy)).
+
 ## Un calendrier manque {#calendar-missing}
 
 - `source <name>: calendar selector 2 matches no calendar` signifie que la deuxième entrée de la liste `calendars`
