@@ -5,6 +5,8 @@ image := "moonie-caldav:local"
 # Dev requirements, then the shipped HTTP stack put back over urllib3-future (see tests/restore_shipped_http.py)
 install := "pip install -q -r requirements-dev.txt && python tests/restore_shipped_http.py && pip install -q --force-reinstall --no-deps -r requirements.txt"
 in_python := "docker run --rm -v " + quote(justfile_directory()) + ":/src -w /src -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 " + python_image + " sh -c"
+# The linter of the GitHub Actions workflows, pinned by tag and digest; its image ships ShellCheck too
+actionlint_image := "rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667"
 
 # List the recipes
 default:
@@ -26,8 +28,13 @@ lint:
 format:
     {{in_python}} "{{install}} && ruff format . && ruff check --fix ."
 
-# The merge gate, and the only CI: lint, then every test
-ci: lint test
+# Lint the GitHub Actions workflows (actionlint) and their scripts (ShellCheck)
+lint-workflows:
+    docker run --rm -v {{quote(justfile_directory())}}:/repo:ro -w /repo {{actionlint_image}}
+    docker run --rm -v {{quote(justfile_directory())}}:/repo:ro -w /repo --entrypoint sh {{actionlint_image}} -c "shellcheck .github/scripts/*.sh"
+
+# The merge gate, the same on a workstation and on GitHub Actions: lint, the workflows, then every test
+ci: lint lint-workflows test
 
 # Build the image
 build:
