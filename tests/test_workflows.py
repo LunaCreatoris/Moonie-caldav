@@ -1,9 +1,13 @@
 """The GitHub Actions workflows: every action pinned by its full commit, least privilege, GITHUB_TOKEN only, and the
 release publishes for both platforms the image compose.yml names, never over a published version."""
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +85,52 @@ def test_a_published_version_is_never_pushed_again():
     assert text.count('bash .github/scripts/ghcr-tag-absent.sh "$IMAGE" "$VERSION"') == 2
     script = (ROOT / ".github" / "scripts" / "ghcr-tag-absent.sh").read_text(encoding="utf-8")
     assert "200) " in script and "404) " in script and "exit 2" in script
+
+
+# Stand-ins for curl and jq: curl logs its arguments and its standard input, one file each per call
+FAKE_CURL = """#!/bin/sh
+n=$(ls "$FAKE_LOG" | wc -l)
+printf '%s\\n' "$@" > "$FAKE_LOG/args-$n"
+cat > "$FAKE_LOG/stdin-$n"
+case "$*" in
+  *ghcr.io/token*) echo '{"token":"registry-token-0451"}' ;;
+  *) echo 404 ;;
+esac
+"""
+FAKE_JQ = """#!/bin/sh
+sed -e 's/.*"token":"\\([^"]*\\)".*/\\1/'
+"""
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="the script is run by bash, which this host lacks")
+def test_the_registry_check_never_puts_a_credential_on_a_command_line(tmp_path):
+    # A command line is visible to every process of the runner; standard input is not
+    bin_dir, log = tmp_path / "bin", tmp_path / "log"
+    bin_dir.mkdir()
+    log.mkdir()
+    for name, text in (("curl", FAKE_CURL), ("jq", FAKE_JQ)):
+        (bin_dir / name).write_text(text, encoding="utf-8", newline="\n")
+        (bin_dir / name).chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "FAKE_LOG": str(log),
+        "GITHUB_ACTOR": "someone",
+        "GITHUB_TOKEN": "github-token-0451",
+    }
+    script = ROOT / ".github" / "scripts" / "ghcr-tag-absent.sh"
+    result = subprocess.run(
+        ["bash", str(script), IMAGE, "9.9.9"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "is not published yet" in result.stdout
+    args = "".join(path.read_text(encoding="utf-8") for path in sorted(log.glob("args-*")))
+    stdin = "".join(path.read_text(encoding="utf-8") for path in sorted(log.glob("stdin-*")))
+    assert len(list(log.glob("args-*"))) == 2
+    for secret in ("github-token-0451", "registry-token-0451"):
+        assert secret not in args
+        assert secret not in result.stdout + result.stderr
+        assert secret in stdin
 
 
 def test_the_gate_lints_the_workflows():
