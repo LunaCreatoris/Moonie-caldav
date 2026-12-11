@@ -12,7 +12,7 @@ name: moonie-caldav
 services:
   moonie:
     # The published image of this version; MOONIE_CALDAV_IMAGE names another one (moonie-caldav:local, for example)
-    image: ${MOONIE_CALDAV_IMAGE:-ghcr.io/lunacreatoris/moonie-caldav:1.0.0}
+    image: ${MOONIE_CALDAV_IMAGE:-ghcr.io/lunacreatoris/moonie-caldav:1.1.0}
     build: .
     # Pulled when missing, built from this checkout when it cannot be pulled
     pull_policy: missing

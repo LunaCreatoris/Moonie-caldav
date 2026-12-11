@@ -1,24 +1,22 @@
 ---
 title: Deploy with Portainer
-description: Run the proxy as a Portainer CE stack deployed from the Git repository, with no just and no published image.
+description: Run the proxy as a Portainer CE stack deployed from the Git repository, with no just, on the published image.
 order: 2
 ---
 
 ## What Portainer does here {#what-works}
 
-No image of the proxy is published: it is built from the repository. In Portainer, that works with one stack type
-only, **Repository** (a stack deployed from Git). Portainer clones the repository and runs `docker compose` in the
-clone, so `compose.yml` builds the proxy's image there, at every deployment and every update.
+The proxy's image is published on GitHub's registry, and `compose.yml` names the one of its version. Deploy it as a
+**Repository** stack (a stack deployed from Git): Portainer clones the repository and runs `docker compose` in the
+clone, which pulls that image. An update of the stack brings the new `compose.yml`, so the new version's image.
 
-- **Web editor** and **Upload** stacks hold the compose file alone, with no copy of the repository: the proxy's
-  image cannot be built that way.
 - **Relative paths**: in Portainer Community Edition, a Git stack does not resolve the `./config.yaml` and
   `./secrets` of `compose.yml` ([relative paths](https://docs.portainer.io/advanced/relative-paths) are a Business
   Edition feature). Give them absolute paths on the host with `MOONIE_CALDAV_CONFIG_FILE` and
   `MOONIE_CALDAV_SECRETS_DIR`.
 - **Host files**: the stack reads files on the host. Deploy it as a Portainer administrator: when bind mounts are
   hidden from the other users, their stacks cannot reference host files.
-- **Building**: Portainer documents image builds from a Git stack as
+- **Building**, only when the image cannot be pulled: Portainer documents image builds from a Git stack as
   [not fully supported](https://docs.portainer.io/2.39-lts/faqs/troubleshooting/stacks-deployments-and-updates/can-i-build-an-image-while-deploying-a-stack-application-from-git),
   and since version 2.29.2
   [they fail](https://docs.portainer.io/faqs/known-issues/docker-compose-files-including-build-steps-fail) on an
@@ -76,7 +74,7 @@ MOONIE_CALDAV_SECRETS_DIR=/srv/moonie-caldav/secrets
 address of the host, such as `198.51.100.10:8080`, for a reverse proxy on another machine.
 
 These values stay in Portainer, never in the repository. Then **Deploy the stack**: Portainer clones the repository,
-builds the proxy's image and starts the container.
+pulls the proxy's image and starts the container.
 
 ## Choose the calendars {#choose}
 
@@ -98,7 +96,8 @@ The container starts with any calendar name in `config.yaml`: a name that matche
 
 The proxy reads `config.yaml` and the passwords once, when it starts, and a plain restart may keep reading the old
 `config.yaml`. After a change to either, recreate the container: in **Containers**, open it and use **Recreate**,
-with the option to pull the image turned off (the image is built on the host, there is nothing to pull).
+with the option to pull the image turned off (the version does not change, the image already on the host is the
+right one).
 
 A change to the stack's environment variables is applied by **Update the stack**, which recreates the container.
 
@@ -107,7 +106,9 @@ A change to the stack's environment variables is applied by **Update the stack**
 In **Containers**, the proxy's container shows `healthy` once it answers, and its **Logs** show `moonie-caldav`
 followed by its version and the number of sources. Then [connect your apps](clients.md).
 
-To update, open the stack and use **Pull and redeploy**: Portainer fetches the new commits and rebuilds the image.
+To update, read the [notes of the new version](getting-started.md#update) first, then open the stack and use
+**Pull and redeploy**: Portainer fetches the new commits, whose `compose.yml` names the new version's image, and
+pulls it.
 **GitOps updates** can do it on their own, by polling or webhook. `config.yaml` and the `secrets` folder stay on the
 host, untouched by an update. To stop the proxy, stop the stack; removing it leaves the host's files in place.
 

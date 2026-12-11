@@ -11,11 +11,12 @@ order: 1
   doivent donc jamais joindre le proxy en HTTP simple à travers un réseau.
 - Pour chaque serveur : son adresse CalDAV, un nom d'utilisateur et un mot de passe. Utilisez un mot de passe
   d'application quand le serveur en propose.
-- Une copie du dépôt : l'image est construite à partir de lui, car aucune image n'est publiée sur un registre.
+- Une copie du dépôt : son `compose.yml` récupère l'image publiée pour sa version sur le registre de GitHub
+  (`ghcr.io/lunacreatoris/moonie-caldav`), et ne la construit à partir du dépôt que s'il ne peut pas la récupérer.
 
 ## Deux façons de déployer {#deployment-paths}
 
-Les deux voies lancent le même `compose.yml` et construisent la même image à partir du dépôt :
+Les deux voies lancent le même `compose.yml` et la même image :
 
 1. **Docker Compose ou Portainer, sans just.** De simples commandes `docker compose`, sur tout hôte qui a Docker.
    Dans Portainer, le proxy est une pile déployée depuis le dépôt Git : voir
@@ -52,7 +53,8 @@ valeurs peuvent rester vides :
   sur l'hôte. Vides, ils valent `./config.yaml` et `./secrets`, à côté de `compose.yml`.
 - `MOONIE_CALDAV_PUBLISH` indique où le port est publié sur l'hôte, `127.0.0.1:8080` s'il est vide (voir
   [Lancer](#start)).
-- `MOONIE_CALDAV_IMAGE` est l'étiquette de l'image construite à partir de votre copie du dépôt.
+- `MOONIE_CALDAV_IMAGE` est l'image à lancer. Vide, c'est celle publiée pour cette version ; un autre nom, comme
+  `moonie-caldav:local`, est celle que `docker compose build` construit à partir de votre copie du dépôt.
 
 Dans `config.yaml`, décrivez chaque serveur comme une source : un `name` court (lettres minuscules, chiffres et
 tirets), son `url`, votre `username`, et l'endroit où se trouve le mot de passe. Le proxy n'envoie ce mot de passe
@@ -96,7 +98,7 @@ Listez ce que propose chaque serveur, par l'une des deux voies :
 docker compose run --rm --no-deps moonie python app.py calendars
 ```
 
-ou `just calendars`. Le premier lancement construit l'image. Chaque ligne donne le dernier segment de l'adresse d'un
+ou `just calendars`. Le premier lancement récupère l'image. Chaque ligne donne le dernier segment de l'adresse d'un
 calendrier, son nom affiché et les types d'entrées qu'il contient (`VEVENT` pour les événements, `VTODO` pour les
 tâches). Un `*` marque les calendriers que votre configuration garde.
 
@@ -119,9 +121,11 @@ Listez de nouveau les calendriers pour vérifier les marques `*`.
 
 ## Lancer {#start}
 
-Chaque lancement construit l'image à partir de votre copie du dépôt. Le proxy écoute sur `127.0.0.1:8080` de
-l'hôte : faites pointer votre reverse proxy vers lui (voir [Derrière un reverse proxy](#reverse-proxy)), ou réglez
-`MOONIE_CALDAV_PUBLISH` dans `.env` pour le publier sur une autre adresse, comme `198.51.100.10:8080`.
+Le premier lancement récupère l'image publiée pour cette version ; s'il ne peut pas la récupérer, il la construit à
+partir de votre copie du dépôt, et `docker compose up -d --build` la construit toujours. Le proxy écoute sur
+`127.0.0.1:8080` de l'hôte : faites pointer votre reverse proxy vers lui (voir
+[Derrière un reverse proxy](#reverse-proxy)), ou réglez `MOONIE_CALDAV_PUBLISH` dans `.env` pour le publier sur une
+autre adresse, comme `198.51.100.10:8080`.
 
 ### Avec Docker Compose {#start-compose}
 
@@ -161,9 +165,17 @@ fichier est monté seul, et un éditeur qui le remplace laisse le conteneur sur 
 
 ## Mettre à jour {#update}
 
-`git pull` (ou une nouvelle archive), puis relancez avec `docker compose up -d` ou `just run` : l'image est
-reconstruite à partir du nouveau code, et le conteneur recréé sur elle. `.env`, `config.yaml` et `secrets/` ne sont
-jamais versionnés : une mise à jour les garde.
+Lisez d'abord ci-dessous les notes de la nouvelle version. Puis `git pull` (ou une nouvelle archive), et relancez
+avec `docker compose up -d` ou `just run` : le nouveau `compose.yml` désigne l'image de la nouvelle version, que
+Docker récupère, et le conteneur est recréé sur elle. Si `MOONIE_CALDAV_IMAGE` désigne une image à vous,
+changez-la vous-même. `.env`, `config.yaml` et `secrets/` ne sont jamais versionnés : une mise à jour les garde.
+
+### Passer à la version 1.1 {#upgrade-1-1}
+
+Le proxy limite désormais les connexions refusées par adresse de client. Derrière un reverse proxy, ajoutez l'adresse
+du reverse proxy à `trusted_proxies` dans `config.yaml` avant de mettre à jour : sinon toutes les applications
+partagent son adresse, et un seul mot de passe faux répété les bloque toutes. Voir
+[Derrière un reverse proxy](#reverse-proxy).
 
 ## Arrêter, sauvegarder, supprimer {#stop}
 
@@ -171,9 +183,8 @@ jamais versionnés : une mise à jour les garde.
   ne stocke rien qui lui soit propre.
 - **Sauvegarder** : tout l'état tient dans `.env`, `config.yaml` et le dossier `secrets`. Gardez une copie de ces
   trois-là ; le reste revient du dépôt.
-- **Supprimer** : arrêtez la pile, supprimez l'image avec `docker image rm moonie-caldav:local` (ou l'étiquette de
-  `MOONIE_CALDAV_IMAGE`), puis supprimez le dossier, avec `sudo` pour `secrets`, qui appartient à l'uid 10001.
-  Retirez aussi le compte de vos applications.
+- **Supprimer** : `docker compose down --rmi all` arrête la pile et supprime son image, puis supprimez le dossier, avec
+  `sudo` pour `secrets`, qui appartient à l'uid 10001. Retirez aussi le compte de vos applications.
 
 ## Les mêmes étapes, par chaque voie {#commands}
 
