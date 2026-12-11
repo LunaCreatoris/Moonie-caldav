@@ -23,7 +23,7 @@ The image is published for linux/amd64 and linux/arm64 on GitHub's registry, `gh
 
 ```sh
 git clone https://github.com/LunaCreatoris/Moonie-caldav.git && cd Moonie-caldav
-docker pull ghcr.io/lunacreatoris/moonie-caldav:1.0.0
+docker pull ghcr.io/lunacreatoris/moonie-caldav:1.1.0
 cp .env.example .env && cp config.example.yaml config.yaml   # set the user, list your sources
 # write secrets/client_password and each source's password file, readable by uid 10001 (see .env.example)
 docker compose up -d   # the published image; `docker compose up -d --build` builds this checkout instead

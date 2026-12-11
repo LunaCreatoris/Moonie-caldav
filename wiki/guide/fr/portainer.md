@@ -1,17 +1,16 @@
 ---
 title: Déployer avec Portainer
-description: Faire tourner le proxy dans une pile Portainer CE déployée depuis le dépôt Git, sans just et sans image publiée.
+description: Faire tourner le proxy dans une pile Portainer CE déployée depuis le dépôt Git, sans just, avec l'image publiée.
 order: 2
 ---
 
 ## Ce que fait Portainer ici {#what-works}
 
-Aucune image du proxy n'est publiée : elle est construite à partir du dépôt. Dans Portainer, un seul type de pile le
-permet : **Repository** (une pile déployée depuis Git). Portainer clone le dépôt et lance `docker compose` dans ce
-clone : `compose.yml` y construit l'image du proxy, à chaque déploiement et à chaque mise à jour.
+L'image du proxy est publiée sur le registre de GitHub, et `compose.yml` désigne celle de sa version. Déployez-la
+dans une pile **Repository** (une pile déployée depuis Git) : Portainer clone le dépôt et lance `docker compose` dans
+ce clone, qui récupère cette image. Une mise à jour de la pile apporte le nouveau `compose.yml`, donc l'image de la
+nouvelle version.
 
-- Les piles **Web editor** et **Upload** ne contiennent que le fichier compose, sans copie du dépôt : l'image du
-  proxy ne peut pas être construite ainsi.
 - **Chemins relatifs** : dans Portainer Community Edition, une pile Git ne résout pas le `./config.yaml` et le
   `./secrets` de `compose.yml` (les [chemins relatifs](https://docs.portainer.io/advanced/relative-paths) sont
   réservés à la Business Edition). Donnez-leur des chemins absolus sur l'hôte avec `MOONIE_CALDAV_CONFIG_FILE` et
@@ -19,7 +18,7 @@ clone : `compose.yml` y construit l'image du proxy, à chaque déploiement et �
 - **Fichiers de l'hôte** : la pile lit des fichiers sur l'hôte. Déployez-la avec un compte administrateur de
   Portainer : quand les montages de l'hôte sont masqués aux autres utilisateurs, leurs piles ne peuvent pas désigner
   de fichier de l'hôte.
-- **Construction** : Portainer documente la construction d'images depuis une pile Git comme
+- **Construction**, seulement si l'image ne peut pas être récupérée : Portainer documente la construction d'images depuis une pile Git comme
   [pas entièrement prise en charge](https://docs.portainer.io/2.39-lts/faqs/troubleshooting/stacks-deployments-and-updates/can-i-build-an-image-while-deploying-a-stack-application-from-git),
   et depuis la version 2.29.2
   [elle échoue](https://docs.portainer.io/faqs/known-issues/docker-compose-files-including-build-steps-fail) sur un
@@ -79,7 +78,7 @@ Sans `MOONIE_CALDAV_PUBLISH`, le port garde sa valeur par défaut, `127.0.0.1:80
 sur une autre adresse de l'hôte, comme `198.51.100.10:8080`, pour un reverse proxy installé sur une autre machine.
 
 Ces valeurs restent dans Portainer, jamais dans le dépôt. Puis **Deploy the stack** : Portainer clone le dépôt,
-construit l'image du proxy et démarre le conteneur.
+récupère l'image du proxy et démarre le conteneur.
 
 ## Choisir les calendriers {#choose}
 
@@ -103,8 +102,8 @@ seulement signalé dans le journal.
 
 Le proxy lit `config.yaml` et les mots de passe une seule fois, au démarrage, et un simple redémarrage peut
 continuer à lire l'ancien `config.yaml`. Après une modification de l'un ou de l'autre, recréez le conteneur : dans
-**Containers**, ouvrez-le et choisissez **Recreate**, avec l'option de récupération de l'image désactivée (l'image
-est construite sur l'hôte, il n'y a rien à récupérer).
+**Containers**, ouvrez-le et choisissez **Recreate**, avec l'option de récupération de l'image désactivée (la version
+ne change pas : l'image déjà présente sur l'hôte est la bonne).
 
 Une modification des variables d'environnement de la pile s'applique avec **Update the stack**, qui recrée le
 conteneur.
@@ -114,10 +113,11 @@ conteneur.
 Dans **Containers**, le conteneur du proxy affiche `healthy` dès qu'il répond, et ses **Logs** montrent
 `moonie-caldav` suivi de sa version et du nombre de sources. Ensuite, [connectez vos applications](clients.md).
 
-Pour mettre à jour, ouvrez la pile et choisissez **Pull and redeploy** : Portainer récupère les nouveaux commits et
-reconstruit l'image. Les **GitOps updates** peuvent le faire d'elles-mêmes, par interrogation régulière ou par
-webhook. `config.yaml` et le dossier `secrets` restent sur l'hôte, sans qu'une mise à jour y touche. Pour arrêter
-le proxy, arrêtez la pile ; la supprimer laisse en place les fichiers de l'hôte.
+Pour mettre à jour, lisez d'abord les [notes de la nouvelle version](getting-started.md#update), puis ouvrez la pile et
+choisissez **Pull and redeploy** : Portainer récupère les nouveaux commits, dont le `compose.yml` désigne l'image de la
+nouvelle version, et la récupère. Les **GitOps updates** peuvent le faire d'elles-mêmes, par interrogation régulière ou
+par webhook. `config.yaml` et le dossier `secrets` restent sur l'hôte, sans qu'une mise à jour y touche. Pour arrêter le
+proxy, arrêtez la pile ; la supprimer laisse en place les fichiers de l'hôte.
 
 ## Derrière un reverse proxy {#reverse-proxy}
 

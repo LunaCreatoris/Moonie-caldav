@@ -1,7 +1,7 @@
 ---
 title: Moonie CalDAV
 description: Moonie CalDAV réunit quelques calendriers choisis, venus de plusieurs serveurs CalDAV, dans un seul compte en lecture seule.
-status: Version 1.0.0
+status: Version 1.1.0
 github: https://github.com/LunaCreatoris/Moonie-caldav
 order: 7
 ---
@@ -37,7 +37,7 @@ journaux.
 
 - [Démarrer](getting-started.md) : les deux façons de déployer, la configuration, les mots de passe, le choix des
   calendriers, le lancement, les mises à jour et le reverse proxy.
-- [Déployer avec Portainer](portainer.md) : le même proxy dans une pile Portainer construite depuis le dépôt Git.
+- [Déployer avec Portainer](portainer.md) : le même proxy dans une pile Portainer déployée depuis le dépôt Git.
 - [Connecter vos applications](clients.md) : les étapes pour chaque type d'application de calendrier.
 - [Dépannage](troubleshooting.md) : ce qu'il faut vérifier quand un calendrier n'apparaît pas.
 - [Cas testés](tested-setups.md) : les applications et les serveurs réellement essayés, et ceux qui ne l'ont pas

@@ -40,7 +40,7 @@ from lxml import etree
 from urllib3.util import parse_url
 from werkzeug.exceptions import MethodNotAllowed, RequestEntityTooLarge
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 USER_AGENT = f"moonie-caldav/{VERSION}"
 log = logging.getLogger("moonie-caldav")
 
