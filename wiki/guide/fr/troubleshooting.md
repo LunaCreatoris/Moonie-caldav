@@ -36,7 +36,9 @@ Après 5 échecs en 5 minutes, le proxy répond `429 Too Many Requests` à cette
 pendant la durée qu'indique son en-tête `Retry-After` (5 minutes, plus après des blocages répétés). Le journal
 indique `sign-in locked for <adresse>`. Corrigez le mot de passe de l'application, puis attendez, ou recréez le
 conteneur, qui oublie tous les blocages. Si toutes les applications sont bloquées à la fois derrière un reverse
-proxy, celui-ci manque dans `trusted_proxies` (voir [Derrière un reverse proxy](getting-started.md#reverse-proxy)).
+proxy, l'adresse de celui-ci n'est pas celle inscrite dans `trusted_proxies` (voir
+[Derrière un reverse proxy](getting-started.md#reverse-proxy)). Tant que `trusted_proxies` est vide, un reverse proxy
+n'est jamais bloqué : le journal indique alors `sign-in limit reached for <adresse>, not enforced`.
 
 ## Un calendrier manque {#calendar-missing}
 

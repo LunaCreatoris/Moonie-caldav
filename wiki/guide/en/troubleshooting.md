@@ -33,8 +33,10 @@ the stack's environment variables) and `secrets/client_password`. A reverse prox
 After 5 failures within 5 minutes, the proxy answers `429 Too Many Requests` to that address, even with the right
 password, for the time its `Retry-After` header gives (5 minutes, longer after repeated lockouts). The log says
 `sign-in locked for <address>`. Fix the app's password, then wait, or recreate the container, which forgets every
-lockout. If every app is locked out at once behind a reverse proxy, the reverse proxy is missing from
-`trusted_proxies` (see [Behind a reverse proxy](getting-started.md#reverse-proxy)).
+lockout. If every app is locked out at once behind a reverse proxy, the reverse proxy's address is not the one
+listed in `trusted_proxies` (see [Behind a reverse proxy](getting-started.md#reverse-proxy)). While
+`trusted_proxies` is empty, a reverse proxy is never locked out: the log says
+`sign-in limit reached for <address>, not enforced` instead.
 
 ## A calendar is missing {#calendar-missing}
 

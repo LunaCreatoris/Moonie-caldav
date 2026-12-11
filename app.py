@@ -384,68 +384,132 @@ class Strikes:
         return self.window_start + window
 
 
+@dataclass
+class Attempt:
+    """One sign-in attempt, counted as a failed one before its password is checked (see LoginLimiter.attempt)."""
+
+    key: str
+    # Seconds the address stays locked out: the attempt is refused, and not counted
+    wait: int = 0
+    # Seconds of the lockout this attempt started, else 0
+    lockout: int = 0
+    # The strikes it was counted on (the address's own, or the shared budget), None when not counted
+    strikes: Strikes | None = None
+    locked_until: float = 0.0
+
+
 class LoginLimiter:
     """Failed sign-ins per client address, in a bounded table.
 
     `failures` failures within `window` seconds lock the address out for `window` seconds, doubled at each new
     lockout up to LOGIN_LOCKOUT_MAX (or the window, if longer). An address is forgotten once its window has passed and,
-    after a lockout, LOGIN_LOCKOUT_MAX more seconds. A full table drops expired entries first, then the address
-    least recently failed that is not locked out (or, if all are, the oldest)."""
+    after a lockout, LOGIN_LOCKOUT_MAX more seconds.
+
+    An attempt is counted as a failure when it starts, under the same lock as the lockout check, and a success takes
+    it back: parallel requests cannot all pass the check before any of them is counted. A success resets the failures
+    of its address but keeps its lockouts, so a client sharing an attacker's address does not wipe the doubling.
+
+    Addresses that never had a lockout sit in `fresh`, least recently failed first; addresses with a lockout, current
+    or past, sit in `marked` and are never evicted, else an attacker with more addresses than the table holds would
+    wipe its own history. A full table drops expired entries (at most once a second), then the head of `fresh`. When
+    every entry is marked, the addresses the table cannot hold share one budget, `overflow`, counted like one
+    address: once it is locked out, so is every address the table does not hold."""
 
     def __init__(self, failures=5, window=300, max_entries=LOGIN_MAX_ENTRIES, clock=time.monotonic) -> None:
         self.failures = failures
         self.window = window
         self.max_entries = max_entries
         self.clock = clock
-        self.entries: OrderedDict[str, Strikes] = OrderedDict()
+        self.fresh: OrderedDict[str, Strikes] = OrderedDict()
+        self.marked: dict[str, Strikes] = {}
+        self.overflow = Strikes()
         self.lock = threading.Lock()
         self.swept = float("-inf")
 
     def __len__(self) -> int:
-        return len(self.entries)
+        return len(self.fresh) + len(self.marked)
+
+    def strikes(self, key: str) -> Strikes | None:
+        entry = self.fresh.get(key)
+        return entry if entry is not None else self.marked.get(key)
+
+    def forget(self, key: str) -> None:
+        self.fresh.pop(key, None)
+        self.marked.pop(key, None)
 
     def retry_after(self, key: str) -> int:
         """Seconds the address stays locked out, 0 when it may sign in."""
         if not self.failures:
             return 0
         with self.lock:
-            entry = self.entries.get(key)
             now = self.clock()
-            if entry is None or entry.locked_until <= now:
-                return 0
-            return math.ceil(entry.locked_until - now)
+            entry = self.strikes(key)
+            until = (entry if entry is not None else self.overflow).locked_until
+            return math.ceil(until - now) if until > now else 0
 
-    def failed(self, key: str) -> int:
-        """Count a failed sign-in. Returns the seconds of the lockout it starts, else 0."""
+    def attempt(self, key: str, enforce: bool = True) -> Attempt:
+        """Check the address and count a sign-in attempt as failed, in one step.
+
+        A locked out address gets its wait and is not counted. With enforce False the wait is never given: the
+        attempt is counted while the address is not locked out, and passes anyway."""
         if not self.failures:
-            return 0
+            return Attempt(key)
         with self.lock:
             now = self.clock()
-            entry = self.entries.get(key)
+            entry = self.strikes(key)
             if entry is not None and entry.expires(self.window) <= now:
-                del self.entries[key]
+                self.forget(key)
                 entry = None
             if entry is None:
-                self.make_room(now)
-                entry = self.entries[key] = Strikes(window_start=now)
-            self.entries.move_to_end(key)
+                if self.overflow.lockouts and self.overflow.expires(self.window) <= now:
+                    self.overflow = Strikes()
+                if self.overflow.locked_until <= now and self.make_room(now):
+                    entry = self.fresh[key] = Strikes(window_start=now)
+                else:
+                    entry = self.overflow
             if entry.locked_until > now:
-                return 0
+                return Attempt(key, wait=math.ceil(entry.locked_until - now) if enforce else 0)
+            if key in self.fresh:
+                self.fresh.move_to_end(key)
             if entry.failures == 0 or now - entry.window_start >= self.window:
                 entry.failures, entry.window_start = 0, now
             entry.failures += 1
+            attempt = Attempt(key, strikes=entry)
             if entry.failures < self.failures:
-                return 0
+                return attempt
             entry.lockouts += 1
             longest = max(LOGIN_LOCKOUT_MAX, self.window)
             lockout = min(self.window * 2 ** min(entry.lockouts - 1, 32), longest)
             entry.failures, entry.locked_until = 0, now + lockout
-            return lockout
+            if key in self.fresh:
+                self.marked[key] = self.fresh.pop(key)
+            attempt.lockout, attempt.locked_until = lockout, entry.locked_until
+            return attempt
 
-    def succeeded(self, key: str) -> None:
-        if self.entries:
-            with self.lock:
-                self.entries.pop(key, None)
+    def failed(self, key: str) -> int:
+        """Count a failed sign-in. Returns the seconds of the lockout it starts, else 0."""
+        return self.attempt(key).lockout
+
+    def succeeded(self, attempt: Attempt) -> None:
+        """The attempt signed in: take back its count, and reset the failures of its address."""
+        entry = attempt.strikes
+        if entry is None:
+            return
+        with self.lock:
+            lifted = attempt.lockout and entry.locked_until == attempt.locked_until
+            if lifted:
+                # The attempt that reached the limit had the right password: the lockout it started is lifted
+                entry.locked_until = 0.0
+                entry.lockouts -= 1
+            if entry is self.overflow:
+                # Shared with every address the table cannot hold: only this attempt's own count is taken back
+                entry.failures = self.failures - 1 if lifted else max(entry.failures - 1, 0)
+                return
+            if self.strikes(attempt.key) is not entry:
+                return
+            entry.failures = 0
+            if not entry.lockouts:
+                self.forget(attempt.key)
 
     def sweep(self) -> None:
         with self.lock:
@@ -453,19 +517,23 @@ class LoginLimiter:
 
     def drop_expired(self, now: float) -> None:
         self.swept = now
-        for key in [k for k, entry in self.entries.items() if entry.expires(self.window) <= now]:
-            del self.entries[key]
+        for table in (self.fresh, self.marked):
+            for key in [k for k, entry in table.items() if entry.expires(self.window) <= now]:
+                del table[key]
 
-    def make_room(self, now: float) -> None:
-        if len(self.entries) < self.max_entries:
-            return
+    def make_room(self, now: float) -> bool:
+        """Room for one more address: False when every entry has a lockout, which is never evicted."""
+        if len(self) < self.max_entries:
+            return True
         # A full sweep at most once a second: a flood of new addresses must not cost a full scan each
         if now - self.swept >= 1:
             self.drop_expired(now)
-        if len(self.entries) < self.max_entries:
-            return
-        victim = next((k for k, entry in self.entries.items() if entry.locked_until <= now), None)
-        del self.entries[victim if victim is not None else next(iter(self.entries))]
+        if len(self) < self.max_entries:
+            return True
+        if self.fresh:
+            self.fresh.popitem(last=False)
+            return True
+        return False
 
 
 # --- Upstream sources ----------------------------------------------------------------------------------------------
@@ -1100,19 +1168,34 @@ class Proxy:
                 return next((c for c in source.current() if c.id == ident), None)
         return None
 
-    def client(self) -> str:
-        """The current request's client, as the login limiter counts it."""
+    def client(self) -> tuple[str, bool]:
+        """The current request's client, as the login limiter counts it, and whether its lockouts are enforced.
+
+        X-Forwarded-For from a peer not in trusted_proxies, while trusted_proxies is empty, is most likely the
+        reverse proxy of a setup that has not listed it yet: every client behind it shares the proxy's address, and
+        one guesser would lock them all out. Its failures are counted and logged, but never locked out, until
+        trusted_proxies is set. Once it is set, such a peer is a client like any other."""
         forwarded = request.headers.getlist("X-Forwarded-For")
         trusted = self.settings.trusted_proxies
-        if forwarded and not self.warned_untrusted_forwarding:
+        enforced = True
+        if forwarded:
             peer = parse_ip(request.remote_addr or "")
             if peer is None or not any(peer in network for network in trusted):
-                self.warned_untrusted_forwarding = True
-                log.warning(
-                    "X-Forwarded-For from a peer not in trusted_proxies: the login limit counts that peer, so every "
-                    "client behind it shares one limit. List your reverse proxy in trusted_proxies"
-                )
-        return client_key(request.remote_addr, forwarded, trusted)
+                enforced = bool(trusted)
+                if not self.warned_untrusted_forwarding:
+                    self.warned_untrusted_forwarding = True
+                    if enforced:
+                        log.warning(
+                            "X-Forwarded-For from a peer not in trusted_proxies: the login limit counts that peer, "
+                            "so every client behind it shares one limit. List your reverse proxy in trusted_proxies"
+                        )
+                    else:
+                        log.warning(
+                            "X-Forwarded-For from a peer not in trusted_proxies: the login limit is not enforcing "
+                            "lockouts for it, since every client behind it would share one limit. List your reverse "
+                            "proxy in trusted_proxies"
+                        )
+        return client_key(request.remote_addr, forwarded, trusted), enforced
 
     def authorized(self) -> bool:
         auth = request.authorization
@@ -1373,23 +1456,31 @@ def create_app(proxy: Proxy, max_body_bytes: int = 1 << 20) -> Flask:
             return plain(405, "method not allowed", Allow="GET, HEAD")
         if path.rstrip("/") == "/.well-known/caldav":
             return Response(b"", 301, headers={"Location": "/dav/"})
-        client = proxy.client()
-        wait = proxy.limiter.retry_after(client)
+        client, enforced = proxy.client()
+        # A failed sign-in only with credentials: clients first ask without them to learn the realm
+        failed = "Authorization" in request.headers
+        # Counted before the password is checked, so parallel guesses cannot pass the limit (a success takes it back)
+        attempt = proxy.limiter.attempt(client, enforced) if failed else None
+        wait = attempt.wait if attempt else proxy.limiter.retry_after(client) if enforced else 0
         if wait:
             # Locked out: the password is not even checked, so guesses learn nothing until the lockout ends
             return plain(429, "too many failed sign-ins", **{"Retry-After": str(wait)})
         if not proxy.authorized():
             # For a ban at the reverse proxy: the peer, and the first X-Forwarded-For entry, which the client may forge
             forwarded = ADDRESS_JUNK.sub("", (request.headers.get("X-Forwarded-For") or "").split(",")[0])[:64]
-            # A failed sign-in only with credentials: clients first ask without them to learn the realm
-            failed = "Authorization" in request.headers
             level = logging.WARNING if failed else logging.DEBUG
             log.log(level, "401 from %s (first X-Forwarded-For entry: %s)", request.remote_addr, forwarded or "-")
-            lockout = proxy.limiter.failed(client) if failed else 0
-            if lockout:
+            lockout = attempt.lockout if attempt else 0
+            if lockout and enforced:
                 log.warning("sign-in locked for %s for %d s after %d failures", client, lockout, proxy.limiter.failures)
+            elif lockout:
+                log.warning(
+                    "sign-in limit reached for %s, not enforced: X-Forwarded-For from a peer not in trusted_proxies",
+                    client,
+                )
             return unauthorized()
-        proxy.limiter.succeeded(client)
+        if attempt:
+            proxy.limiter.succeeded(attempt)
         kind, ident, name = route(path)
         # PROPPATCH on a kept calendar gets a 207 of refusals (below); every other write stops here
         if method in WRITE_METHODS and not (method == "PROPPATCH" and kind == "calendar"):
