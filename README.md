@@ -114,16 +114,24 @@ request whose answer held hrefs outside its calendar logs how many were left out
   address that two URL parsers could read differently (a backslash, whitespace, a control character, user info, a
   non-ASCII host) is refused too. Proxy variables and `.netrc` are ignored.
 - Failed sign-ins are limited per client address, built in. A request with credentials that fails counts; a request
-  without any (clients send one first, to learn the realm) does not, and a success clears its address. After
+  without any (clients send one first, to learn the realm) does not. A success clears the failures of its address,
+  but not its past lockouts, so a client sharing an attacker's address does not reset the attacker's count. After
   `login_failures` failures (5 by default, 0 turns the limit off) within `login_window_seconds` (300), the address
   gets `429` with `Retry-After` for `login_window_seconds`, then twice as long at each new lockout, up to an hour (or
-  the window, if longer), without its password being checked. An address is forgotten an hour after its last
-  lockout. An IPv6 client counts as its `/64`. The table holds 10,000 addresses at most: a full one drops expired
-  entries, then the address least recently failed that is not locked out, so a flood of addresses cannot grow it.
+  the window, if longer), without its password being checked. A request is counted before its password is checked
+  (a success takes it back), so parallel requests cannot slip extra guesses past the limit. An address is forgotten
+  an hour after its last lockout. An IPv6 client counts as its `/64`.
+- The table holds 10,000 addresses at most: a full one drops expired entries, then the address least recently failed
+  that was never locked out, so a flood of addresses cannot grow it. An address with a lockout is never dropped
+  early; while the table holds only those, every address it cannot hold shares one limit, and is locked out with it.
 - The client address is the peer's, unless the peer is listed in `trusted_proxies` (empty by default): then
   `X-Forwarded-For` is read from the right, past every trusted hop, so an entry the client wrote itself is never
-  believed. **Behind a reverse proxy, list it in `trusted_proxies`**, or every client shares the proxy's address, and
-  one guesser locks everyone out; the log warns once when `X-Forwarded-For` comes from a peer not listed.
+  believed. **Behind a reverse proxy, list it in `trusted_proxies`**, or every client shares the proxy's address.
+  While `trusted_proxies` is empty, a peer that sends `X-Forwarded-For` is taken for a reverse proxy not listed yet:
+  its failures are counted and logged (`sign-in limit reached for <address>, not enforced`), but it is never locked
+  out, so one guesser cannot lock every app out; the log warns once. On a port reached without a reverse proxy, a
+  client could send that header itself to dodge the lockouts: set `trusted_proxies` there too (`["127.0.0.1"]` will
+  do). Clients that share one address (a carrier-grade NAT, one IPv6 `/64`) still share one limit.
 - What a reverse proxy still adds: a rate limit on every request, not only on failed sign-ins, and bans that last
   beyond a restart, since the proxy's table lives in memory. The log names the peer of each failed sign-in at
   WARNING (a request without credentials at DEBUG), and each lockout as `sign-in locked for <address>`, for a

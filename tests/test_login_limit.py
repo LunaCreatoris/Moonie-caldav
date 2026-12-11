@@ -122,7 +122,7 @@ def test_the_401_log_line_stays_and_a_lockout_is_logged(make_app, caplog):
 
 
 def test_a_forged_forwarded_header_from_an_untrusted_peer_is_ignored(make_app):
-    _, client = make_app()
+    _, client = make_app(trusted_proxies=(ipaddress.ip_network("203.0.113.248/29"),))
     for n in range(5):
         # A new forged address each time: the peer's own address is what counts
         assert fail(client, ATTACKER, headers={"X-Forwarded-For": f"192.0.2.{n}"}) == [401]
@@ -136,6 +136,44 @@ def test_an_untrusted_forwarding_peer_is_warned_about_once(make_app, caplog):
     call(client, PROXY, {"X-Forwarded-For": ATTACKER})
     warnings = [r for r in caplog.records if r.name == "moonie-caldav" and "trusted_proxies" in r.getMessage()]
     assert len(warnings) == 1
+    assert "not enforcing" in warnings[0].getMessage()
+
+
+def test_forwarding_from_an_untrusted_peer_counts_failures_but_never_locks_out(make_app, caplog):
+    # The default configuration behind a reverse proxy: every client shares the proxy's address, so a lockout of that
+    # address would lock everyone out
+    caplog.set_level(logging.WARNING)
+    _, client = make_app()
+    assert fail(client, PROXY, 5, {"X-Forwarded-For": ATTACKER}) == [401] * 5
+    assert call(client, PROXY, {"X-Forwarded-For": FRIEND}).status_code == 207
+    assert fail(client, PROXY, 5, {"X-Forwarded-For": ATTACKER}) == [401] * 5
+    assert call(client, PROXY, {"X-Forwarded-For": FRIEND}).status_code == 207
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name == "moonie-caldav")
+    assert f"sign-in limit reached for {PROXY}, not enforced" in text
+    assert "sign-in locked for" not in text
+
+
+def test_once_trusted_proxies_is_set_an_untrusted_forwarding_peer_is_locked_out(make_app):
+    _, client = make_app(trusted_proxies=(ipaddress.ip_network("192.0.2.0/24"),))
+    fail(client, PROXY, 5, {"X-Forwarded-For": ATTACKER})
+    assert call(client, PROXY, {"X-Forwarded-For": FRIEND}).status_code == 429
+
+
+def test_a_success_keeps_the_lockout_history_of_its_address(make_app, clock):
+    # A legitimate client sharing the attacker's address must not wipe the doubling
+    _, client = make_app()
+    fail(client, ATTACKER, 5)
+    clock.now += 300
+    assert call(client, ATTACKER).status_code == 207
+    fail(client, ATTACKER, 5)
+    assert int(call(client, ATTACKER).headers["Retry-After"]) == 600
+
+
+def test_the_attempt_that_reaches_the_limit_with_the_right_password_signs_in(make_app):
+    _, client = make_app()
+    fail(client, ATTACKER, 4)
+    assert call(client, ATTACKER).status_code == 207
+    assert call(client, ATTACKER).status_code == 207
 
 
 def test_behind_a_trusted_proxy_each_forwarded_client_has_its_own_limit(make_app):
@@ -252,6 +290,110 @@ def test_a_full_table_keeps_a_locked_address_over_one_that_only_failed(clock):
     for n in range(50):
         limiter.failed(f"addr-{n}")
     assert limiter.retry_after("locked") == 300
+
+
+def test_a_full_table_never_evicts_an_address_with_a_lockout(clock):
+    limiter = caldav.LoginLimiter(failures=2, window=300, max_entries=10, clock=clock)
+    for n in range(10):
+        limiter.failed(f"locked-{n}")
+        assert limiter.failed(f"locked-{n}") == 300
+    for n in range(50):
+        limiter.failed(f"new-{n}")
+    assert all(limiter.retry_after(f"locked-{n}") == 300 for n in range(10))
+    assert len(limiter) == 10
+
+
+def test_new_addresses_share_one_budget_while_the_table_is_full_of_lockouts(clock):
+    limiter = caldav.LoginLimiter(failures=2, window=300, max_entries=10, clock=clock)
+    for n in range(10):
+        limiter.failed(f"locked-{n}")
+        limiter.failed(f"locked-{n}")
+    assert limiter.failed("new-1") == 0
+    assert limiter.failed("new-2") == 300
+    # Every address the table cannot hold now waits, a new one included
+    assert limiter.retry_after("new-3") == 300
+    assert limiter.attempt("new-4").wait == 300
+    # The budget's lockout doubles like an address's
+    clock.now += 300
+    limiter.failed("new-5")
+    assert limiter.failed("new-6") == 600
+
+
+def test_an_address_with_a_lockout_behind_it_is_not_evicted_either(clock):
+    limiter = caldav.LoginLimiter(failures=2, window=300, max_entries=10, clock=clock)
+    for n in range(10):
+        limiter.failed(f"locked-{n}")
+        limiter.failed(f"locked-{n}")
+    clock.now += 300
+    # The lockouts are over, but their history must survive a flood of new addresses
+    for n in range(50):
+        limiter.failed(f"new-{n}")
+    limiter.failed("locked-0")
+    assert limiter.failed("locked-0") == 600
+
+
+class Untouchable(dict):
+    """A table that refuses to be walked."""
+
+    def __iter__(self):
+        raise AssertionError("the locked entries were walked")
+
+    def items(self):
+        raise AssertionError("the locked entries were walked")
+
+    def keys(self):
+        raise AssertionError("the locked entries were walked")
+
+    def values(self):
+        raise AssertionError("the locked entries were walked")
+
+
+def test_a_full_table_of_lockouts_admits_a_new_address_without_walking_them(clock):
+    limiter = caldav.LoginLimiter(failures=2, window=300, max_entries=10, clock=clock)
+    for n in range(10):
+        limiter.failed(f"locked-{n}")
+        limiter.failed(f"locked-{n}")
+    limiter.sweep()
+    limiter.marked = Untouchable(limiter.marked)
+    for n in range(100):
+        limiter.attempt(f"new-{n}")
+        limiter.retry_after(f"locked-{n % 10}")
+
+
+def test_attempts_in_flight_are_counted_before_the_password_is_checked(clock):
+    # Parallel requests cannot all pass the check before any of them is counted
+    limiter = caldav.LoginLimiter(failures=5, window=300, clock=clock)
+    attempts = [limiter.attempt("a") for _ in range(5)]
+    assert [a.wait for a in attempts] == [0] * 5
+    assert attempts[-1].lockout == 300
+    assert limiter.attempt("a").wait == 300
+
+
+def test_a_successful_attempt_lifts_the_lockout_it_started(clock):
+    limiter = caldav.LoginLimiter(failures=5, window=300, clock=clock)
+    for _ in range(4):
+        limiter.failed("a")
+    attempt = limiter.attempt("a")
+    assert attempt.lockout == 300
+    limiter.succeeded(attempt)
+    assert limiter.retry_after("a") == 0
+    assert len(limiter) == 0
+
+
+def test_a_successful_attempt_keeps_the_lockouts_before_it(clock):
+    limiter = caldav.LoginLimiter(failures=1, window=300, clock=clock)
+    assert limiter.failed("a") == 300
+    clock.now += 300
+    limiter.succeeded(limiter.attempt("a"))
+    assert limiter.retry_after("a") == 0
+    assert limiter.failed("a") == 600
+
+
+def test_an_attempt_that_is_not_enforced_never_waits(clock):
+    limiter = caldav.LoginLimiter(failures=2, window=300, clock=clock)
+    limiter.attempt("a", enforce=False)
+    assert limiter.attempt("a", enforce=False).lockout == 300
+    assert limiter.attempt("a", enforce=False).wait == 0
 
 
 def test_the_limiter_is_off_with_zero_failures(clock):

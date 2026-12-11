@@ -173,9 +173,9 @@ changez-la vous-même. `.env`, `config.yaml` et `secrets/` ne sont jamais versio
 ### Passer à la version 1.1 {#upgrade-1-1}
 
 Le proxy limite désormais les connexions refusées par adresse de client. Derrière un reverse proxy, ajoutez l'adresse
-du reverse proxy à `trusted_proxies` dans `config.yaml` avant de mettre à jour : sinon toutes les applications
-partagent son adresse, et un seul mot de passe faux répété les bloque toutes. Voir
-[Derrière un reverse proxy](#reverse-proxy).
+du reverse proxy à `trusted_proxies` dans `config.yaml` en mettant à jour : tant que ce n'est pas fait, toutes les
+applications partagent son adresse, donc le proxy compte les échecs mais ne bloque personne, et la limite ne vous
+protège pas. Voir [Derrière un reverse proxy](#reverse-proxy).
 
 ## Arrêter, sauvegarder, supprimer {#stop}
 
@@ -219,9 +219,12 @@ clients que s'il fait confiance à l'en-tête `X-Forwarded-For` du reverse proxy
 trusted_proxies: ["192.0.2.10"]
 ```
 
-Sans cela, un seul attaquant bloque toutes les applications, et le journal le signale une fois (`X-Forwarded-For from
-a peer not in trusted_proxies`). L'en-tête n'est jamais cru venant d'une autre adresse : un client ne peut pas
-contourner la limite en le falsifiant. `login_failures` et `login_window_seconds` règlent la limite, et
+Tant que ce n'est pas fait, le proxy compte les échecs mais ne bloque personne, puisqu'un seul attaquant bloquerait
+toutes les applications, et le journal le signale une fois (`X-Forwarded-For from a peer not in trusted_proxies: the
+login limit is not enforcing lockouts`). Une fois réglé, l'en-tête n'est jamais cru venant d'une autre adresse : un
+client ne peut pas contourner la limite en le falsifiant. Sans reverse proxy, réglez-le aussi (`["127.0.0.1"]`
+suffit), pour qu'un client ne puisse pas envoyer l'en-tête lui-même et échapper aux blocages. Des applications qui
+partagent une adresse, comme des téléphones derrière le même opérateur, partagent toujours une limite. `login_failures` et `login_window_seconds` règlent la limite, et
 `login_failures: 0` la désactive (voir `config.example.yaml`).
 
 Avec Traefik sur le même hôte, un `compose.override.yml` à côté de `compose.yml` remplace le port publié par le

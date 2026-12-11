@@ -165,8 +165,9 @@ and the container is recreated on it. If `MOONIE_CALDAV_IMAGE` names an image of
 ### Upgrading to 1.1 {#upgrade-1-1}
 
 The proxy now limits failed sign-ins per client address. Behind a reverse proxy, list the reverse proxy's address in
-`trusted_proxies` in `config.yaml` before you upgrade: otherwise every app shares the reverse proxy's address, and
-one wrong password repeated locks them all out. See [Behind a reverse proxy](#reverse-proxy).
+`trusted_proxies` in `config.yaml` when you upgrade: until you do, every app shares the reverse proxy's address, so
+the proxy counts the failures but locks nobody out, and the limit does not protect you. See
+[Behind a reverse proxy](#reverse-proxy).
 
 ## Stop, back up, remove {#stop}
 
@@ -210,9 +211,12 @@ header:
 trusted_proxies: ["192.0.2.10"]
 ```
 
-Without it, one guesser locks out every app, and the log warns once (`X-Forwarded-For from a peer not in
-trusted_proxies`). The header is never believed from any other address, so a client cannot forge its way past the
-limit. `login_failures` and `login_window_seconds` change the limit, and `login_failures: 0` turns it off (see
+Until it is set, the proxy counts the failures but locks nobody out, since one guesser would lock out every app, and
+the log warns once (`X-Forwarded-For from a peer not in trusted_proxies: the login limit is not enforcing
+lockouts`). Once it is set, the header is never believed from any other address, so a client cannot forge its way
+past the limit. Without a reverse proxy, set it too (`["127.0.0.1"]` will do), so that a client cannot send the
+header itself to dodge the lockouts. Apps that share one address, such as phones behind the same carrier, still
+share one limit. `login_failures` and `login_window_seconds` change the limit, and `login_failures: 0` turns it off (see
 `config.example.yaml`).
 
 With Traefik on the same host, a `compose.override.yml` beside `compose.yml` replaces the published port with

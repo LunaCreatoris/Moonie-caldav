@@ -15,7 +15,9 @@ timeout_seconds: 20
 # Seconds the failures are counted over, and the first lockout (1 to 86400, default 300)
 # login_window_seconds: 300
 # The reverse proxies in front of the app, by address or network: only their X-Forwarded-For is believed.
-# Empty by default: behind a reverse proxy, list it, or every client shares the proxy's one limit.
+# Empty by default: behind a reverse proxy, list it, or every client shares the proxy's one limit, which is then
+# counted but never locks out. Without a reverse proxy, set it too (127.0.0.1 will do), so that no client dodges the
+# lockouts by sending X-Forwarded-For itself.
 # trusted_proxies: ["192.0.2.10", "2001:db8::/64"]
 
 sources:
