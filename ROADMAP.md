@@ -13,6 +13,11 @@ What is deferred, and why. Each item says what it is and the reason it waits, wa
 ### Minor
 
 - **free-busy-query REPORT**: refused today (403). Clients fall back to reading the events.
+- **Pin the image by digest in `compose.yml`**, not only by its version tag. A tag in the registry can be pushed
+  again by anyone holding write access to the package, while a digest cannot change. It waits because the digest is
+  only known once the release workflow has published the image, so `compose.yml` would need a commit after the tag
+  (or the release would write it back); meanwhile the workflow never pushes a version twice, and `pull_policy:
+  missing` keeps a host on the image it already pulled.
 
 ## Ideas
 
