@@ -64,10 +64,23 @@ def test_compose_passes_every_documented_setting():
     assert environment["MOONIE_CALDAV_PASSWORD_FILE"] == caldav.DEFAULT_PASSWORD_FILE
 
 
-def test_compose_builds_the_image_from_the_checkout():
+def test_compose_pulls_the_published_image_or_builds_the_checkout():
+    # The image the release workflow publishes for this version, still renamed by MOONIE_CALDAV_IMAGE
+    assert re.search(
+        r"^    image: \$\{MOONIE_CALDAV_IMAGE:-ghcr\.io/lunacreatoris/moonie-caldav:"
+        + re.escape(caldav.VERSION)
+        + r"\}$",
+        COMPOSE,
+        re.MULTILINE,
+    )
+    # Pulled when missing, else built from the checkout: `docker compose build` still works
     assert re.search(r"^    build: \.$", COMPOSE, re.MULTILINE)
-    assert re.search(r"^    pull_policy: build$", COMPOSE, re.MULTILINE)
-    assert re.search(r"^    image: \$\{MOONIE_CALDAV_IMAGE:-[^}]+\}$", COMPOSE, re.MULTILINE)
+    assert re.search(r"^    pull_policy: missing$", COMPOSE, re.MULTILINE)
+
+
+def test_the_example_keeps_the_published_image():
+    # A name in .env.example would replace compose.yml's default image in every .env copied from it
+    assert re.search(r"^MOONIE_CALDAV_IMAGE=$", ENV_EXAMPLE, re.MULTILINE)
 
 
 def test_compose_runs_with_only_the_required_settings_and_no_just():

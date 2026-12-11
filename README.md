@@ -1,5 +1,7 @@
 # Moonie CalDAV
 
+[![ci](https://github.com/LunaCreatoris/Moonie-caldav/actions/workflows/ci.yml/badge.svg)](https://github.com/LunaCreatoris/Moonie-caldav/actions/workflows/ci.yml)
+
 Moonie CalDAV shows a chosen few calendars from one or more CalDAV servers as a single, read-only CalDAV account.
 Point your calendar apps at it, and they see only the calendars you picked, from every server, side by side, and
 cannot change them.
@@ -14,6 +16,20 @@ account on each CalDAV server (an app password where the server offers them).
 **Guide**: a step-by-step user guide, from the first start (with Docker Compose, Portainer or just) to
 troubleshooting and the setups actually tried, is in [English](wiki/guide/en/index.md) and in
 [French](wiki/guide/fr/index.md). This README is the technical reference.
+
+## Install
+
+The image is published for linux/amd64 and linux/arm64 on GitHub's registry, `ghcr.io/lunacreatoris/moonie-caldav`:
+
+```sh
+git clone https://github.com/LunaCreatoris/Moonie-caldav.git && cd Moonie-caldav
+docker pull ghcr.io/lunacreatoris/moonie-caldav:1.0.0
+cp .env.example .env && cp config.example.yaml config.yaml   # set the user, list your sources
+# write secrets/client_password and each source's password file, readable by uid 10001 (see .env.example)
+docker compose up -d   # the published image; `docker compose up -d --build` builds this checkout instead
+```
+
+Every step, Portainer and the reverse proxy included, is in [Deploying](#deploying) and in the guide.
 
 ## What it does
 
@@ -144,15 +160,16 @@ address or an entry with a capital letter does not. Anything else is refused whe
 | `MOONIE_HTTP_MAX_BODY_BYTES` | `1048576` | Largest request body |
 
 `compose.yml` passes the user and the body cap from `.env`, and sets the two file paths itself. Four more variables
-shape the stack itself, not the app: `MOONIE_CALDAV_IMAGE` (the tag compose builds), `MOONIE_CALDAV_CONFIG_FILE`
+shape the stack itself, not the app: `MOONIE_CALDAV_IMAGE` (the app image, the published one of this version by default), `MOONIE_CALDAV_CONFIG_FILE`
 (`./config.yaml` by default), `MOONIE_CALDAV_SECRETS_DIR` (`./secrets` by default, mounted as `/run/secrets`) and
 `MOONIE_CALDAV_PUBLISH` (where the port is published, `127.0.0.1:8080` by default).
 
 ## Deploying
 
-No prebuilt image is published on any registry: every deployment builds the app's image from the repository
-(`build: .`, `pull_policy: build`), tagged `MOONIE_CALDAV_IMAGE`. There are two ways, both running the same
-`compose.yml`.
+Each release publishes the app's image on GitHub's registry, and `compose.yml` names the one of its version
+(`MOONIE_CALDAV_IMAGE` names another). `docker compose up -d` pulls it when it is missing, and builds it from the
+repository when it cannot be pulled (`build: .`, `pull_policy: missing`); `docker compose build` or
+`docker compose up -d --build` builds it from your checkout. There are two ways, both running the same `compose.yml`.
 
 **Docker Compose or Portainer, without just.** Clone or download the repository, then:
 
@@ -161,7 +178,7 @@ cp .env.example .env               # then set MOONIE_CALDAV_USER
 cp config.example.yaml config.yaml # then list your sources
 # write secrets/client_password and each source's password file, readable by uid 10001 (see .env.example)
 docker compose run --rm --no-deps moonie python app.py calendars   # every calendar of every source; * = kept
-docker compose up -d                                               # builds the image and starts the proxy
+docker compose up -d                                               # pulls (or builds) the image, starts the proxy
 ```
 
 After a change to `config.yaml` or a password file, `docker compose up -d --force-recreate`.
@@ -184,7 +201,8 @@ the account from the bare address; otherwise give them `https://<your-host>/dav/
 
 | Recipe | What it does |
 |---|---|
-| `just ci` | The merge gate: lint, then every test, in the pinned Python image |
+| `just ci` | The merge gate, also run by GitHub Actions on every push to `main` and every pull request: lint, the workflows, then every test |
+| `just lint-workflows` | Lints the GitHub Actions workflows (actionlint) and their scripts (ShellCheck) |
 | `just test` | The tests only |
 | `just lint` / `just format` | Ruff checks, or fixes |
 | `just privacy-check` | Scans the repository for the words listed in `PRIVATE_WORDS_FILE` |
@@ -192,6 +210,10 @@ the account from the bare address; otherwise give them `https://<your-host>/dav/
 | `just calendars` | Lists every calendar of every source |
 | `just run` / `just logs` / `just stop` | Runs, follows and stops the stack |
 | `just lock` | Re-pins `requirements*.txt`, in the pinned Python image |
+
+A `vX.Y.Z` tag on `main`, equal to `VERSION` in `app.py`, publishes the image for linux/amd64 and linux/arm64 as
+`ghcr.io/lunacreatoris/moonie-caldav:X.Y.Z` and `:latest`, never over a published version, then opens the GitHub
+release (`.github/workflows/release.yml`, after the same `just ci`).
 
 The tests run the proxy against a fake SabreDAV-shaped server, and drive it end to end with the `caldav` client
 library, the one Home Assistant's CalDAV integration uses.

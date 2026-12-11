@@ -1,6 +1,7 @@
 # Moonie CalDAV. Values come from .env (see .env.example), the calendars from config.yaml, the passwords from files.
-# `docker compose up -d` builds the app's image from this checkout: no image is published, and nothing here needs
-# just. Portainer CE deploys it as a Git-repository stack, with absolute host paths in MOONIE_CALDAV_CONFIG_FILE and
+# `docker compose up -d` pulls the app's published image (GitHub's registry, this release's version); when it cannot,
+# or with `docker compose build` / `up --build`, it builds it from this checkout instead. Nothing here needs just.
+# Portainer CE deploys it as a Git-repository stack, with absolute host paths in MOONIE_CALDAV_CONFIG_FILE and
 # MOONIE_CALDAV_SECRETS_DIR, since relative bind mounts there are a Business Edition feature.
 #
 # The app speaks plain HTTP: put it behind a reverse proxy that terminates TLS. By default its port is published on
@@ -10,10 +11,11 @@ name: moonie-caldav
 
 services:
   moonie:
-    image: ${MOONIE_CALDAV_IMAGE:-moonie-caldav:local}
+    # The published image of this version; MOONIE_CALDAV_IMAGE names another one (moonie-caldav:local, for example)
+    image: ${MOONIE_CALDAV_IMAGE:-ghcr.io/lunacreatoris/moonie-caldav:1.0.0}
     build: .
-    # Built on every `up`, so a redeploy (a Portainer Git update included) runs the checkout's code, never a stale tag
-    pull_policy: build
+    # Pulled when missing, built from this checkout when it cannot be pulled
+    pull_policy: missing
     read_only: true
     # The only writable place, small: nothing is meant to be written (waitress keeps bodies in memory)
     tmpfs:
