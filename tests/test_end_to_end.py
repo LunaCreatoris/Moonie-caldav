@@ -117,3 +117,19 @@ def test_raw_traversal_paths_never_reach_upstream(proxy_url, upstream, raw):
     response.read()
     assert response.status == 404
     assert upstream.requests == []
+
+
+def test_repeated_wrong_passwords_lock_the_address_with_a_429(proxy_url, upstream):
+    host, port = proxy_url.removeprefix("http://").split(":")
+    connection = http.client.HTTPConnection(host, int(port), timeout=5)
+    statuses = []
+    for _ in range(6):
+        connection.request("PROPFIND", "/dav/", headers={"Depth": "0", **basic(password="wrong-password-here")})
+        response = connection.getresponse()
+        response.read()
+        statuses.append(response.status)
+    assert statuses == [401] * 5 + [429]
+    assert int(response.getheader("Retry-After")) > 0
+    # The caldav client gets the same answer with the right password, until the lockout ends
+    with client(proxy_url + "/dav/") as dav, pytest.raises(caldav_client.lib.error.DAVError):
+        dav.principal()

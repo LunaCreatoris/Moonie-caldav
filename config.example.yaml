@@ -9,6 +9,15 @@ timeout_seconds: 20
 # Largest answer accepted from a source, in bytes (1048576 to 1073741824, default 4194304)
 # max_upstream_bytes: 4194304
 
+# Failed sign-ins an address may make within login_window_seconds before it gets 429 for a while (0 to 1000,
+# default 5; 0 turns the limit off). Each new lockout doubles, from login_window_seconds up to an hour.
+# login_failures: 5
+# Seconds the failures are counted over, and the first lockout (1 to 86400, default 300)
+# login_window_seconds: 300
+# The reverse proxies in front of the app, by address or network: only their X-Forwarded-For is believed.
+# Empty by default: behind a reverse proxy, list it, or every client shares the proxy's one limit.
+# trusted_proxies: ["192.0.2.10", "2001:db8::/64"]
+
 sources:
   # name: lowercase letters and digits joined by single dashes; it starts every calendar's id (work--team-a)
   - name: work

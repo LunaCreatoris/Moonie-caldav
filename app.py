@@ -11,6 +11,8 @@ account.
 - Read-only everywhere: the privileges say read, and every write method answers 403 without reaching a source.
 - One client account (HTTP Basic). Only mapped calendars are ever forwarded: any other path is a 404 that never
   reaches a source.
+- Failed sign-ins are counted per client address: an address that fails too often gets 429 for a while, without its
+  password being checked. X-Forwarded-For only counts from a trusted proxy.
 
 Everything is in this one file on purpose. Logs never carry a URL, a calendar name, a user name or a password.
 """
@@ -19,11 +21,13 @@ import hashlib
 import hmac
 import ipaddress
 import logging
+import math
 import os
 import re
 import sys
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +56,10 @@ CLIENT_PASSWORD_MIN = 16
 MAX_REDIRECTS = 5
 FAILED_RETRY_SECONDS = 30
 REALM = "Moonie CalDAV"
+# Failed sign-ins: the longest lockout, and how long strikes are remembered after a lockout ends
+LOGIN_LOCKOUT_MAX = 3600
+# Addresses the login limiter tracks at most: about 200 bytes each, so some 2 MiB when full
+LOGIN_MAX_ENTRIES = 10_000
 
 READ_METHODS = ("OPTIONS", "GET", "HEAD", "PROPFIND", "REPORT")
 # Every write method of HTTP, WebDAV (RFC 4918, 3253, 3744, 5842) and CalDAV: refused, never forwarded
@@ -190,6 +198,11 @@ class Settings:
     # once could still pass the container's 256 MiB; real answers are far smaller (clients fetch events in multiget
     # batches). Raise the cap only with mem_limit.
     max_upstream_bytes: int = 4 << 20
+    # Failed sign-ins an address may make in login_window_seconds before it is locked out (0 turns the limit off)
+    login_failures: int = 5
+    login_window_seconds: int = 300
+    # Peers whose X-Forwarded-For is believed: the reverse proxies in front of the app. None by default
+    trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
 
 
 def read_secret(path: Path) -> str:
@@ -265,6 +278,26 @@ def parse_source(raw, index: int, base: Path) -> SourceConfig:
     return SourceConfig(name, url, username, password, verify, selectors, tuple(hosts))
 
 
+def parse_networks(raw) -> tuple:
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ConfigError("trusted_proxies lists IP addresses or networks (203.0.113.7, 2001:db8::/64)")
+    try:
+        return tuple(ipaddress.ip_network(item.strip(), strict=False) for item in raw)
+    except ValueError:
+        raise ConfigError("trusted_proxies lists IP addresses or networks (203.0.113.7, 2001:db8::/64)") from None
+
+
+SETTINGS_KEYS = {
+    "sources",
+    "cache_seconds",
+    "timeout_seconds",
+    "max_upstream_bytes",
+    "login_failures",
+    "login_window_seconds",
+    "trusted_proxies",
+}
+
+
 def load_settings(path: Path) -> Settings:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -272,8 +305,8 @@ def load_settings(path: Path) -> Settings:
         raise ConfigError(f"cannot read the configuration file ({type(error).__name__})") from None
     except yaml.YAMLError:
         raise ConfigError("the configuration file is not valid YAML") from None
-    if not isinstance(raw, dict) or set(raw) - {"sources", "cache_seconds", "timeout_seconds", "max_upstream_bytes"}:
-        raise ConfigError("the configuration holds sources, cache_seconds, timeout_seconds and max_upstream_bytes")
+    if not isinstance(raw, dict) or set(raw) - SETTINGS_KEYS:
+        raise ConfigError(f"the configuration holds {', '.join(sorted(SETTINGS_KEYS))} only")
     sources = raw.get("sources")
     if not isinstance(sources, list) or not sources:
         raise ConfigError("sources must list at least one source")
@@ -286,7 +319,153 @@ def load_settings(path: Path) -> Settings:
         cache_seconds=number(raw, "cache_seconds", 300, 0, 86400),
         timeout_seconds=number(raw, "timeout_seconds", 20, 1, 300, float),
         max_upstream_bytes=number(raw, "max_upstream_bytes", 4 << 20, 1 << 20, 1 << 30),
+        login_failures=number(raw, "login_failures", 5, 0, 1000),
+        login_window_seconds=number(raw, "login_window_seconds", 300, 1, 86400),
+        trusted_proxies=parse_networks(raw.get("trusted_proxies", [])),
     )
+
+
+# --- Failed sign-ins -----------------------------------------------------------------------------------------------
+
+
+def parse_ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """An address as a peer or an X-Forwarded-For entry gives it (`[v6]:port` and `v4:port` too), or None."""
+    text = text.strip()
+    if text.startswith("["):
+        text = text[1:].partition("]")[0]
+    elif text.count(":") == 1:
+        text = text.partition(":")[0]
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
+
+
+def client_key(peer: str | None, forwarded: list[str], trusted: tuple) -> str:
+    """The address a failed sign-in is counted against.
+
+    The peer, unless it is a trusted proxy: then X-Forwarded-For is walked from the right, past every trusted hop, to
+    the first address a trusted hop vouches for. Entries left of it are the client's own and may be forged. An IPv6
+    client counts as its /64, the block one subscriber usually holds."""
+    address = parse_ip(peer or "")
+    if address is None:
+        return ADDRESS_JUNK.sub("", peer or "")[:64] or "-"
+
+    def is_trusted(ip) -> bool:
+        return any(ip in network for network in trusted)
+
+    if is_trusted(address):
+        entries = [entry for value in forwarded for entry in value.split(",")]
+        for entry in reversed(entries):
+            hop = parse_ip(entry)
+            if hop is None:
+                break
+            address = hop
+            if not is_trusted(hop):
+                break
+    if isinstance(address, ipaddress.IPv6Address):
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
+@dataclass
+class Strikes:
+    failures: int = 0
+    window_start: float = 0.0
+    lockouts: int = 0
+    locked_until: float = 0.0
+
+    def expires(self, window: float) -> float:
+        if self.lockouts:
+            return max(self.window_start + window, self.locked_until + LOGIN_LOCKOUT_MAX)
+        return self.window_start + window
+
+
+class LoginLimiter:
+    """Failed sign-ins per client address, in a bounded table.
+
+    `failures` failures within `window` seconds lock the address out for `window` seconds, doubled at each new
+    lockout up to LOGIN_LOCKOUT_MAX (or the window, if longer). An address is forgotten once its window has passed and,
+    after a lockout, LOGIN_LOCKOUT_MAX more seconds. A full table drops expired entries first, then the address
+    least recently failed that is not locked out (or, if all are, the oldest)."""
+
+    def __init__(self, failures=5, window=300, max_entries=LOGIN_MAX_ENTRIES, clock=time.monotonic) -> None:
+        self.failures = failures
+        self.window = window
+        self.max_entries = max_entries
+        self.clock = clock
+        self.entries: OrderedDict[str, Strikes] = OrderedDict()
+        self.lock = threading.Lock()
+        self.swept = float("-inf")
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def retry_after(self, key: str) -> int:
+        """Seconds the address stays locked out, 0 when it may sign in."""
+        if not self.failures:
+            return 0
+        with self.lock:
+            entry = self.entries.get(key)
+            now = self.clock()
+            if entry is None or entry.locked_until <= now:
+                return 0
+            return math.ceil(entry.locked_until - now)
+
+    def failed(self, key: str) -> int:
+        """Count a failed sign-in. Returns the seconds of the lockout it starts, else 0."""
+        if not self.failures:
+            return 0
+        with self.lock:
+            now = self.clock()
+            entry = self.entries.get(key)
+            if entry is not None and entry.expires(self.window) <= now:
+                del self.entries[key]
+                entry = None
+            if entry is None:
+                self.make_room(now)
+                entry = self.entries[key] = Strikes(window_start=now)
+            self.entries.move_to_end(key)
+            if entry.locked_until > now:
+                return 0
+            if entry.failures == 0 or now - entry.window_start >= self.window:
+                entry.failures, entry.window_start = 0, now
+            entry.failures += 1
+            if entry.failures < self.failures:
+                return 0
+            entry.lockouts += 1
+            longest = max(LOGIN_LOCKOUT_MAX, self.window)
+            lockout = min(self.window * 2 ** min(entry.lockouts - 1, 32), longest)
+            entry.failures, entry.locked_until = 0, now + lockout
+            return lockout
+
+    def succeeded(self, key: str) -> None:
+        if self.entries:
+            with self.lock:
+                self.entries.pop(key, None)
+
+    def sweep(self) -> None:
+        with self.lock:
+            self.drop_expired(self.clock())
+
+    def drop_expired(self, now: float) -> None:
+        self.swept = now
+        for key in [k for k, entry in self.entries.items() if entry.expires(self.window) <= now]:
+            del self.entries[key]
+
+    def make_room(self, now: float) -> None:
+        if len(self.entries) < self.max_entries:
+            return
+        # A full sweep at most once a second: a flood of new addresses must not cost a full scan each
+        if now - self.swept >= 1:
+            self.drop_expired(now)
+        if len(self.entries) < self.max_entries:
+            return
+        victim = next((k for k, entry in self.entries.items() if entry.locked_until <= now), None)
+        del self.entries[victim if victim is not None else next(iter(self.entries))]
 
 
 # --- Upstream sources ----------------------------------------------------------------------------------------------
@@ -905,8 +1084,10 @@ def dav_error(status: int, upstream: bytes) -> Response:
 
 
 class Proxy:
-    def __init__(self, settings: Settings, user: str, password: str) -> None:
+    def __init__(self, settings: Settings, user: str, password: str, clock=time.monotonic) -> None:
         self.settings = settings
+        self.limiter = LoginLimiter(settings.login_failures, settings.login_window_seconds, clock=clock)
+        self.warned_untrusted_forwarding = False
         self.sources = [Source(config, settings) for config in settings.sources]
         # Digests only: compared in constant time whatever the lengths, and no password kept in memory as it is
         self.user = hashlib.sha256(user.encode("utf-8")).digest()
@@ -918,6 +1099,20 @@ class Proxy:
             if source.name == prefix:
                 return next((c for c in source.current() if c.id == ident), None)
         return None
+
+    def client(self) -> str:
+        """The current request's client, as the login limiter counts it."""
+        forwarded = request.headers.getlist("X-Forwarded-For")
+        trusted = self.settings.trusted_proxies
+        if forwarded and not self.warned_untrusted_forwarding:
+            peer = parse_ip(request.remote_addr or "")
+            if peer is None or not any(peer in network for network in trusted):
+                self.warned_untrusted_forwarding = True
+                log.warning(
+                    "X-Forwarded-For from a peer not in trusted_proxies: the login limit counts that peer, so every "
+                    "client behind it shares one limit. List your reverse proxy in trusted_proxies"
+                )
+        return client_key(request.remote_addr, forwarded, trusted)
 
     def authorized(self) -> bool:
         auth = request.authorization
@@ -1178,13 +1373,23 @@ def create_app(proxy: Proxy, max_body_bytes: int = 1 << 20) -> Flask:
             return plain(405, "method not allowed", Allow="GET, HEAD")
         if path.rstrip("/") == "/.well-known/caldav":
             return Response(b"", 301, headers={"Location": "/dav/"})
+        client = proxy.client()
+        wait = proxy.limiter.retry_after(client)
+        if wait:
+            # Locked out: the password is not even checked, so guesses learn nothing until the lockout ends
+            return plain(429, "too many failed sign-ins", **{"Retry-After": str(wait)})
         if not proxy.authorized():
             # For a ban at the reverse proxy: the peer, and the first X-Forwarded-For entry, which the client may forge
             forwarded = ADDRESS_JUNK.sub("", (request.headers.get("X-Forwarded-For") or "").split(",")[0])[:64]
-            # A warning for a failed sign-in only: clients first ask without credentials to learn the realm
-            level = logging.WARNING if "Authorization" in request.headers else logging.DEBUG
+            # A failed sign-in only with credentials: clients first ask without them to learn the realm
+            failed = "Authorization" in request.headers
+            level = logging.WARNING if failed else logging.DEBUG
             log.log(level, "401 from %s (first X-Forwarded-For entry: %s)", request.remote_addr, forwarded or "-")
+            lockout = proxy.limiter.failed(client) if failed else 0
+            if lockout:
+                log.warning("sign-in locked for %s for %d s after %d failures", client, lockout, proxy.limiter.failures)
             return unauthorized()
+        proxy.limiter.succeeded(client)
         kind, ident, name = route(path)
         # PROPPATCH on a kept calendar gets a 207 of refusals (below); every other write stops here
         if method in WRITE_METHODS and not (method == "PROPPATCH" and kind == "calendar"):
