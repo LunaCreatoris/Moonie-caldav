@@ -218,6 +218,19 @@ def test_html_inside_a_fence_passes(tmp_path):
     assert both(text, tmp_path, ["v1.0.0", "v1.1.0"]) == []
 
 
+def test_a_tilde_fence_is_code_too(tmp_path):
+    fenced = "~~~text\n# not an h1 inside a fence\n<div>fenced</div>\n~~~"
+    text = GOOD_EN.replace("```text\n## not a heading inside a fence\n```", fenced)
+    assert fenced in text
+    assert both(text, tmp_path, ["v1.0.0", "v1.1.0"]) == []
+
+
+def test_a_fence_closes_only_with_its_own_marker(tmp_path):
+    fenced = "~~~text\n```\n# still inside the fence\n~~~"
+    text = GOOD_EN.replace("```text\n## not a heading inside a fence\n```", fenced)
+    assert both(text, tmp_path, ["v1.0.0", "v1.1.0"]) == []
+
+
 def test_the_page_title_follows_the_language(tmp_path):
     fr = GOOD_FR.replace("title: Journal des versions", "title: Changelog")
     errors = check(make_guide(tmp_path, fr=fr), ["v1.0.0", "v1.1.0"])

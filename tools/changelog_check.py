@@ -58,7 +58,8 @@ ANY_HEADING = re.compile(r"^#{1,6}(\s|$)")
 HEADING = re.compile(r"^(#{1,6}) (.*?)(?: \{#([a-z0-9]+(?:-[a-z0-9]+)*)\})?$")
 VERSION_TITLE = re.compile(r"(\d+)\.(\d+)\.(\d+) - (\d{4}-\d{2}-\d{2})")
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
-FENCE = re.compile(r"^\s*```")
+# A code fence opens with ``` or ~~~ and closes with the same marker
+FENCE = re.compile(r"^\s*(```|~~~)")
 FRONT_MATTER_ENTRY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*): (\S.*)")
 CODE_SPAN = re.compile(r"(`+).*?\1")
 HTML_TAG = re.compile(r"<[A-Za-z/]")
@@ -88,11 +89,14 @@ def body_lines(text: str) -> list[tuple[int, str]]:
     start = 0
     if lines and lines[0] == "---":
         start = lines.index("---", 1) + 1 if "---" in lines[1:] else len(lines)
-    out, inside = [], False
+    out, fence = [], None
     for number, line in enumerate(lines[start:], start=start + 1):
-        if FENCE.match(line):
-            inside = not inside
-        elif not inside:
+        match = FENCE.match(line)
+        if match and fence is None:
+            fence = match.group(1)
+        elif match and match.group(1) == fence:
+            fence = None
+        elif fence is None:
             out.append((number, line))
     return out
 
