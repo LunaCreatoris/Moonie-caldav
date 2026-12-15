@@ -52,9 +52,25 @@ def test_ci_runs_just_ci_on_arm64_linux():
     assert [step["run"] for step in job["steps"] if "run" in step] == ["just ci"]
 
 
-def test_ci_checks_out_the_tags_the_changelog_check_reads():
-    checkout = next(step for step in load("ci.yml")["jobs"]["ci"]["steps"] if "checkout" in step.get("uses", ""))
-    assert checkout["with"]["fetch-depth"] == 0
+def runs_just_ci(step: dict) -> bool:
+    return any(re.fullmatch(r"\s*just ci(\s.*)?", line) for line in str(step.get("run", "")).splitlines())
+
+
+def test_every_job_running_the_gate_checks_out_the_tags_the_changelog_check_reads():
+    gated = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in load(path.name)["jobs"].items():
+            steps = job.get("steps", [])
+            if not any(runs_just_ci(step) for step in steps):
+                continue
+            gated.append(f"{path.name}:{name}")
+            checkouts = [step for step in steps if "actions/checkout@" in step.get("uses", "")]
+            assert checkouts, f"{path.name}: job {name} runs just ci without a checkout"
+            for checkout in checkouts:
+                assert (checkout.get("with") or {}).get("fetch-depth") == 0, (
+                    f"{path.name}: job {name} runs just ci on a shallow checkout (needs fetch-depth: 0)"
+                )
+    assert "ci.yml:ci" in gated
     assert re.search(r"^ci: .*\bchangelog-check\b", JUSTFILE, re.MULTILINE)
 
 
