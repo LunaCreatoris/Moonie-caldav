@@ -33,8 +33,13 @@ lint-workflows:
     docker run --rm -v {{quote(justfile_directory())}}:/repo:ro -w /repo {{actionlint_image}}
     docker run --rm -v {{quote(justfile_directory())}}:/repo:ro -w /repo --entrypoint sh {{actionlint_image}} -c "shellcheck .github/scripts/*.sh"
 
-# The merge gate, the same on a workstation and on GitHub Actions: lint, the workflows, then every test
-ci: lint lint-workflows test
+# Check the guide's version history against the git tags (tags read on the host, check run in the Python image)
+changelog-check:
+    @git --version > /dev/null 2>&1 || { echo "changelog-check: git is needed to read the tags" >&2; exit 1; }
+    docker run --rm -v {{quote(justfile_directory())}}:/src -w /src -e CHANGELOG_TAGS="$(git tag --list)" {{python_image}} python tools/changelog_check.py
+
+# The merge gate, the same on a workstation and on GitHub Actions: lint, the workflows, the version history, then every test
+ci: lint lint-workflows changelog-check test
 
 # Build the image
 build:
