@@ -1,5 +1,5 @@
 ---
-title: Historique des versions
+title: Journal des versions
 description: Ce que chaque version de Moonie CalDAV apporte, et ce qu'il faut faire en mettant à jour.
 order: 6
 ---

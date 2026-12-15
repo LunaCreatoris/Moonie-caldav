@@ -1,5 +1,5 @@
 ---
-title: Version history
+title: Changelog
 description: What each version of Moonie CalDAV brings, and what to do when you upgrade.
 order: 6
 ---

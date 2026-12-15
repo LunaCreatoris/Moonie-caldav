@@ -37,7 +37,7 @@ files on the host, never in the configuration or the logs.
 - [Connecting your apps](clients.md): the steps for each kind of calendar app.
 - [Troubleshooting](troubleshooting.md): what to check when a calendar does not show up.
 - [Tested setups](tested-setups.md): the apps and servers actually tried, and those not tried yet.
-- [Version history](changelog.md): what each version brings, and what to do when you upgrade.
+- [Changelog](changelog.md): what each version brings, and what to do when you upgrade.
 
 ## The technical reference {#reference}
 
