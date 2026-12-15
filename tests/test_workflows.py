@@ -52,6 +52,12 @@ def test_ci_runs_just_ci_on_arm64_linux():
     assert [step["run"] for step in job["steps"] if "run" in step] == ["just ci"]
 
 
+def test_ci_checks_out_the_tags_the_changelog_check_reads():
+    checkout = next(step for step in load("ci.yml")["jobs"]["ci"]["steps"] if "checkout" in step.get("uses", ""))
+    assert checkout["with"]["fetch-depth"] == 0
+    assert re.search(r"^ci: .*\bchangelog-check\b", JUSTFILE, re.MULTILINE)
+
+
 def test_the_release_job_permissions_are_the_least_each_needs():
     release = load("release.yml")
     assert release["permissions"] == {}
