@@ -11,14 +11,18 @@ from tools.changelog_check import ChangelogError, check, main, read_tags
 ROOT = Path(__file__).resolve().parent.parent
 
 GOOD_EN = """---
-title: Version history
+title: Changelog
 description: What each version brings.
 order: 6
 ---
 
-Newest first.
+Newest first, with `<code>` allowed in code spans.
 
 ## Unreleased {#unreleased}
+
+### New {#unreleased-new}
+
+- Coming soon.
 
 ## 1.1.0 - 2026-12-11 {#v1-1-0}
 
@@ -41,11 +45,19 @@ Newest first.
 - A fix.
 """
 
-GOOD_FR = (
-    GOOD_EN.replace("### Breaking", "### Changements incompatibles")
-    .replace("### New", "### Nouveautés")
-    .replace("### Fixed", "### Corrections")
-)
+
+def to_fr(text: str) -> str:
+    """The same page with the French titles."""
+    return (
+        text.replace("title: Changelog", "title: Journal des versions")
+        .replace("## Unreleased {", "## Pas encore publié {")
+        .replace("### Breaking", "### Changements incompatibles")
+        .replace("### New", "### Nouveautés")
+        .replace("### Fixed", "### Corrections")
+    )
+
+
+GOOD_FR = to_fr(GOOD_EN)
 
 
 def index(status: str) -> str:
@@ -56,7 +68,7 @@ def make_guide(tmp_path: Path, en: str = GOOD_EN, fr: str | None = None, status:
     pages = {"en": en, "fr": GOOD_FR if fr is None else fr}
     for language, text in pages.items():
         folder = tmp_path / language
-        folder.mkdir()
+        folder.mkdir(parents=True)
         (folder / "changelog.md").write_text(text, encoding="utf-8")
         (folder / "index.md").write_text(index(status), encoding="utf-8")
     return tmp_path
@@ -64,12 +76,7 @@ def make_guide(tmp_path: Path, en: str = GOOD_EN, fr: str | None = None, status:
 
 def both(guide_text: str, tmp_path: Path, tags: list[str], status: str = "Version 1.1.0") -> list[str]:
     """Check the same English text in both languages, French titles swapped in."""
-    fr = (
-        guide_text.replace("### Breaking", "### Changements incompatibles")
-        .replace("### New", "### Nouveautés")
-        .replace("### Fixed", "### Corrections")
-    )
-    return check(make_guide(tmp_path, guide_text, fr, status), tags)
+    return check(make_guide(tmp_path, guide_text, to_fr(guide_text), status), tags)
 
 
 def test_a_good_page_passes(tmp_path):
@@ -95,15 +102,16 @@ def test_languages_must_share_sections_and_groups(tmp_path):
 
 
 def test_a_section_missing_in_one_language_fails(tmp_path):
-    fr = GOOD_FR.replace("## Unreleased {#unreleased}\n", "")
+    fr = GOOD_FR.replace(
+        "## Pas encore publié {#unreleased}\n\n### Nouveautés {#unreleased-new}\n\n- Coming soon.\n", ""
+    )
     errors = check(make_guide(tmp_path, fr=fr), ["v1.0.0", "v1.1.0"])
     assert any("does not hold the same sections" in error for error in errors)
 
 
 def test_unreleased_must_come_first(tmp_path):
-    text = GOOD_EN.replace("## Unreleased {#unreleased}\n", "").replace(
-        "## 1.0.0 - 2026-12-01", "## Unreleased {#unreleased}\n\n## 1.0.0 - 2026-12-01"
-    )
+    block = "## Unreleased {#unreleased}\n\n### New {#unreleased-new}\n\n- Coming soon.\n\n"
+    text = GOOD_EN.replace(block, "").replace("## 1.0.0 - 2026-12-01", block + "## 1.0.0 - 2026-12-01")
     assert any("Unreleased must be the first" in error for error in both(text, tmp_path, ["v1.0.0", "v1.1.0"]))
 
 
@@ -155,14 +163,99 @@ def test_a_group_appears_once_per_section(tmp_path):
 
 
 def test_a_group_needs_a_section(tmp_path):
-    text = GOOD_EN.replace("Newest first.", "### New {#new}")
+    text = GOOD_EN.replace("Newest first,", "### New {#new}\n\nNewest first,")
     assert any("outside a version section" in error for error in both(text, tmp_path, ["v1.0.0", "v1.1.0"]))
 
 
-@pytest.mark.parametrize("line", ["## Notes", "#### Deep {#deep}", "# Title {#title}"])
+@pytest.mark.parametrize("line", ["## Notes", "#### Deep {#deep}", "# Title {#title}", "### Notes {#notes}"])
 def test_other_headings_fail(tmp_path, line):
     text = GOOD_EN.replace("- A fix.", f"- A fix.\n\n{line}")
     assert both(text, tmp_path, ["v1.0.0", "v1.1.0"])
+
+
+def test_a_different_date_in_one_language_fails(tmp_path):
+    fr = GOOD_FR.replace("## 1.0.0 - 2026-12-01", "## 1.0.0 - 2026-11-30")
+    errors = check(make_guide(tmp_path, fr=fr), ["v1.0.0", "v1.1.0"])
+    assert any("does not hold the same sections" in error and "2026-11-30" in error for error in errors)
+
+
+def test_the_unreleased_title_follows_the_language(tmp_path):
+    fr = GOOD_FR.replace("## Pas encore publié {", "## Unreleased {")
+    errors = check(make_guide(tmp_path, fr=fr), ["v1.0.0", "v1.1.0"])
+    assert any("titled 'Pas encore publié' in fr" in error for error in errors)
+    en = GOOD_EN.replace("## Unreleased {", "## Pas encore publié {")
+    errors = check(make_guide(tmp_path / "x", en=en), ["v1.0.0", "v1.1.0"])
+    assert any("titled 'Unreleased' in en" in error for error in errors)
+
+
+def test_groups_go_breaking_new_fixed(tmp_path):
+    text = GOOD_EN.replace(
+        "### Breaking {#v1-1-0-breaking}\n\n- Do this.\n\n### New {#v1-1-0-new}\n\n- A thing.\n",
+        "### New {#v1-1-0-new}\n\n- A thing.\n\n### Breaking {#v1-1-0-breaking}\n\n- Do this.\n",
+    )
+    assert any("breaking, new, fixed" in error for error in both(text, tmp_path, ["v1.0.0", "v1.1.0"]))
+
+
+def test_a_section_needs_a_group(tmp_path):
+    text = GOOD_EN.replace("### New {#unreleased-new}\n\n- Coming soon.\n\n", "")
+    assert any("unreleased has no group" in error for error in both(text, tmp_path, ["v1.0.0", "v1.1.0"]))
+
+
+@pytest.mark.parametrize("html", ["<br>", "</p>", "<details>", 'a <span class="x">b</span>'])
+def test_raw_html_fails(tmp_path, html):
+    text = GOOD_EN.replace("- A fix.", f"- A fix. {html}")
+    assert any("raw HTML" in error for error in both(text, tmp_path, ["v1.0.0", "v1.1.0"]))
+
+
+@pytest.mark.parametrize("line", ["a < b", "`<b>` in code", "1 <2"])
+def test_text_that_is_not_html_passes(tmp_path, line):
+    text = GOOD_EN.replace("- A fix.", f"- A fix, {line}.")
+    assert both(text, tmp_path, ["v1.0.0", "v1.1.0"]) == []
+
+
+def test_html_inside_a_fence_passes(tmp_path):
+    text = GOOD_EN.replace("## not a heading inside a fence", "<div>fenced</div>")
+    assert both(text, tmp_path, ["v1.0.0", "v1.1.0"]) == []
+
+
+def test_the_page_title_follows_the_language(tmp_path):
+    fr = GOOD_FR.replace("title: Journal des versions", "title: Changelog")
+    errors = check(make_guide(tmp_path, fr=fr), ["v1.0.0", "v1.1.0"])
+    assert any("fr/changelog.md: the title is 'Journal des versions' in fr, not 'Changelog'" in e for e in errors)
+    en = GOOD_EN.replace("title: Changelog", "title: Version history")
+    errors = check(make_guide(tmp_path / "x", en=en), ["v1.0.0", "v1.1.0"])
+    assert any("the title is 'Changelog' in en" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("---\ntitle: Changelog", "title: Changelog", "front matter"),
+        ("order: 6\n", "order: 6\nstatus: x\n", "unknown front matter key 'status'"),
+        ("order: 6\n", "order: 6\nnot a pair\n", "not a one-line 'key: value'"),
+        ("order: 6\n---\n", "order: 6\n", "front matter"),
+    ],
+)
+def test_the_front_matter_is_checked(tmp_path, old, new, message):
+    text = GOOD_EN.replace(old, new, 1)
+    errors = both(text, tmp_path, ["v1.0.0", "v1.1.0"])
+    assert any(message in error for error in errors), errors
+
+
+def test_languages_are_discovered(tmp_path):
+    guide = make_guide(tmp_path)
+    (guide / "de").mkdir()
+    (guide / "de" / "index.md").write_text(index("Version 1.1.0"), encoding="utf-8")
+    errors = check(guide, ["v1.0.0", "v1.1.0"])
+    assert "de/changelog.md is missing" in errors
+    (guide / "de" / "changelog.md").write_text(GOOD_EN, encoding="utf-8")
+    assert "no titles known for de" in " ".join(check(guide, ["v1.0.0", "v1.1.0"]))
+
+
+def test_a_folder_without_index_is_not_a_language(tmp_path):
+    guide = make_guide(tmp_path)
+    (guide / "assets").mkdir()
+    assert check(guide, ["v1.0.0", "v1.1.0"]) == []
 
 
 def test_every_tag_has_a_section(tmp_path):
@@ -182,7 +275,7 @@ def test_the_index_status_names_the_latest_tag(tmp_path):
 
 
 NO_RELEASE = """---
-title: Version history
+title: Changelog
 description: What each version brings.
 order: 6
 ---
