@@ -42,6 +42,7 @@ journaux.
 - [Dépannage](troubleshooting.md) : ce qu'il faut vérifier quand un calendrier n'apparaît pas.
 - [Cas testés](tested-setups.md) : les applications et les serveurs réellement essayés, et ceux qui ne l'ont pas
   encore été.
+- [Historique des versions](changelog.md) : ce qu'apporte chaque version, et ce qu'il faut faire en mettant à jour.
 
 ## La référence technique {#reference}
 
